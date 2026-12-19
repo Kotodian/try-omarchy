@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Omarchy Remove Package
+Exec=foot --app-id=org.omarchy.terminal omarchy-pkg-remove
+Icon=/usr/share/omarchy/icon.png
+TryExec=noctalia
+Categories=System;

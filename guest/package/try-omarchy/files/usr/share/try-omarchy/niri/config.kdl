@@ -10,9 +10,15 @@ layout {
         inactive-color "#8899bb44"
     }
 }
+spawn-at-startup "systemctl" "--user" "start" "wayland-wm-app-daemon.service"
 spawn-at-startup "noctalia"
 spawn-at-startup "omarchy-native-display-sync"
 window-rule {
+    exclude app-id="^foot(-client)?$"
+    opacity 0.80
+}
+window-rule {
+    draw-border-with-background false
     geometry-corner-radius 18
     clip-to-geometry true
     background-effect {
@@ -44,8 +50,11 @@ layer-rule {
 binds {
     Mod+Return { spawn "foot" "-o" "colors-dark.alpha=0.72" "-o" "colors-light.alpha=0.72"; }
     Mod+Space { spawn "noctalia" "msg" "panel-toggle" "launcher"; }
+    Mod+Shift+Space hotkey-overlay-title="Omarchy Apps and Packages" { spawn "try-omarchy-software"; }
+    Mod+Alt+Space { spawn "noctalia" "msg" "panel-toggle" "launcher"; }
     Mod+S { spawn "noctalia" "msg" "panel-toggle" "control-center"; }
     Mod+Comma { spawn "noctalia" "msg" "settings-toggle"; }
+    Mod+Shift+G hotkey-overlay-title="Toggle window transparency" { toggle-window-rule-opacity; }
     Mod+W { close-window; }
     Mod+F { maximize-column; }
     Mod+Shift+F { fullscreen-window; }

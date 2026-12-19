@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Omarchy Apps and Packages
+Exec=try-omarchy-software
+Icon=/usr/share/omarchy/icon.png
+TryExec=noctalia
+Categories=System;

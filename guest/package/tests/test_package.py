@@ -28,6 +28,28 @@ def run(script, *args, env=None, check=True):
 
 
 class NiriSession(unittest.TestCase):
+    def test_software_menu(self):
+        software = load(FILES / "usr/bin/try-omarchy-software", "software")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "menu.jsonc"
+            path.write_text("""{
+                // Omarchy menu
+                "install": {"label":"Install"},
+                "install.package": {"label":"Package","action":"omarchy-pkg-install"},
+                "install.hidden": {"label":"Hidden","when":"false"},
+                "install.already": {"label":"Installed","disabled":"true"},
+                "remove.factory-reset": {"label":"Reset"},
+            }""")
+            menu = software.load_menu(path)
+        self.assertEqual(software.choices(menu, "install"), {"‹ Back": "", "Package": "install.package"})
+        self.assertNotIn("Reset", software.choices(menu, "remove"))
+        with mock.patch.object(software, "MENU", path), mock.patch.object(software, "load_menu", return_value=menu), \
+                mock.patch.object(software.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="unlisted\n")), \
+                mock.patch.object(software.os, "execl") as execute, mock.patch.dict(os.environ):
+            software.main()
+            execute.assert_not_called()
+
+
     def test_glass_session(self):
         for script in (PACKAGE.parent / "build-niri-glass.sh", LIB / "niri-session",
                        LIB / "niri-greetd", FILES / "usr/bin/try-omarchy-desktop"):
@@ -37,6 +59,10 @@ class NiriSession(unittest.TestCase):
         kdl = (config / "config.kdl").read_text()
         self.assertIn('spawn-at-startup "noctalia"', kdl)
         self.assertIn("liquid-glass {", kdl)
+        self.assertIn("draw-border-with-background false", kdl)
+        self.assertIn("opacity 0.80", kdl)
+        self.assertIn("toggle-window-rule-opacity", kdl)
+        self.assertIn('spawn "try-omarchy-software"', kdl)
         self.assertIn("niri-glass --session", (LIB / "niri-session").read_text())
         self.assertIn('transparency_mode = "glass"', (config / "noctalia.toml").read_text())
         dropin = FILES / "usr/lib/systemd/user/owed.service.d/90-try-omarchy.conf"

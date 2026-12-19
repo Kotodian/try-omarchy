@@ -1,0 +1,58 @@
+#!/usr/bin/python3 -I
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+OMARCHY = Path("/usr/share/omarchy")
+MENU = OMARCHY / "default/omarchy/omarchy-menu.jsonc"
+
+
+def load_menu(path):
+    source = re.sub(r"(?m)^\s*//.*$", "", path.read_text())
+    return json.loads(re.sub(r",\s*([}\]])", r"\1", source))
+
+
+def matches(condition):
+    return subprocess.run(["bash", "-c", condition], stdout=subprocess.DEVNULL).returncode == 0
+
+
+def choices(menu, route):
+    if not route:
+        return {"Apps": "apps", "Install": "install", "Remove": "remove"}
+    rows = {"‹ Back": route.rpartition(".")[0]}
+    for key, item in menu.items():
+        if key.rpartition(".")[0] != route or key == "remove.factory-reset":
+            continue
+        if item.get("when") and not matches(item["when"]):
+            continue
+        if item.get("disabled") and matches(item["disabled"]):
+            continue
+        rows[item["label"]] = key
+    return rows
+
+
+def main():
+    os.environ["OMARCHY_PATH"] = str(OMARCHY)
+    menu = load_menu(MENU)
+    route = ""
+    while True:
+        rows = choices(menu, route)
+        title = "Omarchy" if not route else "Omarchy · " + menu[route]["label"]
+        result = subprocess.run(["noctalia", "dmenu", "-p", title],
+                                input="\n".join(rows) + "\n", text=True, stdout=subprocess.PIPE)
+        selected = result.stdout.rstrip("\n")
+        if result.returncode or selected not in rows:
+            return
+        route = rows[selected]
+        if route == "apps":
+            os.execlp("noctalia", "noctalia", "msg", "panel-open", "launcher")
+        action = menu.get(route, {}).get("action")
+        if action:
+            os.execl("/bin/bash", "bash", "-c", action)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

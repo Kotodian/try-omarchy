@@ -41,4 +41,8 @@ On a build with Niri-glass and Noctalia, run `sudo try-omarchy-desktop niri` in 
 
 Command+Return opens Foot, Command+Space opens the Noctalia launcher, and Command+S shows the control center. Use Command+Left and Command+Right to move between columns. Command+O opens the overview.
 
+Command+Shift+Space opens Omarchy Apps and Packages. Choose Apps to launch an application, or browse Install and Remove. Choose Package under either menu for the Arch package picker. You can also search for “Omarchy Install Package” or “Omarchy Remove Package” in Noctalia.
+
+Windows use 80% opacity so the glass effect shows through. Command+Shift+G toggles this for the focused window. Foot uses its own background transparency. Full-screen windows keep their original opacity.
+
 Noctalia manages the wallpaper in this session. Choose one in its settings or run `noctalia msg wallpaper-set "$HOME/Pictures/beach.png"` with your image path. This choice stays in the VM.
