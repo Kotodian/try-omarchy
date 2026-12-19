@@ -66,13 +66,18 @@ case ${OMARCHY_QEMU_GPU_NESTED_VIRT:-0} in
 esac
 gpu_features=
 venus_manifest="$resources_dir/runtime/MoltenVK_icd.json"
+venus_library=libMoltenVK.dylib
+if [[ -f $resources_dir/runtime/kosmickrisp_icd.json ]]; then
+  venus_manifest="$resources_dir/runtime/kosmickrisp_icd.json"
+  venus_library=libvulkan_kosmickrisp.dylib
+fi
 venus_default=0
 [[ ! -f $venus_manifest ]] || venus_default=1
 case ${OMARCHY_QEMU_GPU_VENUS:-$venus_default} in
   0) ;;
   1)
     [[ -f $venus_manifest && -f $resources_dir/runtime/lib/libvulkan.1.dylib &&
-       -f $resources_dir/runtime/lib/libMoltenVK.dylib ]] || fail "Venus requires a bundled Vulkan loader and MoltenVK"
+       -f "$resources_dir/runtime/lib/$venus_library" ]] || fail "Venus requires a bundled Vulkan loader and Metal driver"
     gpu_features=',blob=on,hostmem=2G,venus=on'
     ;;
   *) fail "OMARCHY_QEMU_GPU_VENUS must be 0 or 1" ;;

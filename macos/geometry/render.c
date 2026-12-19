@@ -68,8 +68,17 @@ static VkPipelineShaderStageCreateInfo stage(const char *path, VkShaderStageFlag
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4)
+    if (argc != 4 && argc != 5)
         return 1;
+    VkPolygonMode mode = VK_POLYGON_MODE_FILL;
+    if (argc == 5) {
+        if (!strcmp(argv[4], "line"))
+            mode = VK_POLYGON_MODE_LINE;
+        else if (!strcmp(argv[4], "point"))
+            mode = VK_POLYGON_MODE_POINT;
+        else
+            return 1;
+    }
     unsigned width = atoi(argv[2]);
     int stride = atoi(argv[3]);
     if ((width != 1 && width != 3) || stride < 0 || stride > 762)
@@ -98,7 +107,7 @@ int main(int argc, char **argv) {
                                   .pQueuePriorities = &priority};
     VkPhysicalDeviceDynamicRenderingFeatures dyn = {INFO(PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES),
                                                     .dynamicRendering = 1};
-    VkPhysicalDeviceFeatures features = {.geometryShader = !stride};
+    VkPhysicalDeviceFeatures features = {.geometryShader = !stride, .fillModeNonSolid = mode != VK_POLYGON_MODE_FILL};
     VkDeviceCreateInfo di = {INFO(DEVICE_CREATE_INFO), .pNext = &dyn, .queueCreateInfoCount = 1,
                              .pQueueCreateInfos = &qi, .pEnabledFeatures = &features};
     CHECK(vkCreateDevice(gpu, &di, NULL, &device));
@@ -228,7 +237,7 @@ int main(int argc, char **argv) {
                                             .pViewports = &viewport, .scissorCount = 1, .pScissors = &rect};
     VkPipelineRasterizationStateCreateInfo rs = {
         INFO(PIPELINE_RASTERIZATION_STATE_CREATE_INFO), .cullMode = VK_CULL_MODE_BACK_BIT,
-        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE, .lineWidth = 1};
+        .polygonMode = mode, .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE, .lineWidth = 1};
     VkPipelineMultisampleStateCreateInfo ms = {INFO(PIPELINE_MULTISAMPLE_STATE_CREATE_INFO),
                                                .rasterizationSamples = 1};
     VkPipelineColorBlendAttachmentState blend = {.colorWriteMask = 15};
@@ -296,5 +305,9 @@ int main(int argc, char **argv) {
     }
     vkDestroyDevice(device, NULL);
     vkDestroyInstance(instance, NULL);
+    if (mode == VK_POLYGON_MODE_LINE)
+        return red > 16 && red < 256 ? 0 : 1;
+    if (mode == VK_POLYGON_MODE_POINT)
+        return red == (width == 1 ? 16 : 8) ? 0 : 1;
     return red == 256 ? 0 : 1;
 }

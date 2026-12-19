@@ -102,4 +102,23 @@ assert (root / icd["library_path"]).resolve() == root / "lib/libMoltenVK.dylib"
 for name in ("lib/libvulkan.1.dylib", "lib/libMoltenVK.dylib", "Vulkan-Loader-LICENSE.txt", "MoltenVK-LICENSE.txt"):
     assert (root / name).is_file(), name
 PY
+kk="$test_root/metal driver"
+mkdir -p "$kk/lib" "$kk/share/vulkan/icd.d"
+cp "$runtime/lib/libfixture.dylib" "$kk/lib/libvulkan_kosmickrisp.dylib"
+echo license >"$kk/LICENSE"
+echo '{"ICD":{"library_path":"/build/libvulkan_kosmickrisp.dylib","api_version":"1.4.370"}}' >"$kk/share/vulkan/icd.d/kosmickrisp_icd.json"
+OMARCHY_KOSMICKRISP_PREFIX="$kk" "$native_dir/stage-venus.sh" "$prefix" "$runtime"
+"$bundler" "$runtime" >/dev/null
+"$bundler" --verify-only "$runtime" >/dev/null
+python3 - "$runtime" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+icd = json.loads((root / "kosmickrisp_icd.json").read_text())["ICD"]
+assert icd == {"library_path": "./lib/libvulkan_kosmickrisp.dylib", "api_version": "1.4.370"}
+assert (root / icd["library_path"]).is_file()
+assert (root / "KosmicKrisp-LICENSE.txt").is_file()
+PY
 echo 'runtime relocation tests passed'

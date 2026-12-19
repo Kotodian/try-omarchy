@@ -34,3 +34,14 @@ render: render.c
 	glslangValidator -V $< -o $@
 %.spv: %.frag
 	glslangValidator -V $< -o $@
+
+.PHONY: native
+native: render point.spv red.spv expand.spv triangles.spv
+	test -f "$(TARGET)"
+	@set -e; for pair in 'expand 1' 'triangles 3'; do \
+		set -- $$pair; \
+		for mode in '' line point; do \
+			echo "$$1 $${mode:-fill}"; \
+			VK_DRIVER_FILES="$(TARGET)" ./render "$$1.spv" "$$2" 0 $$mode > "$$1-$${mode:-fill}.rgba"; \
+		done; \
+	done

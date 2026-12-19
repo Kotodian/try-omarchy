@@ -1,0 +1,140 @@
+diff --git a/src/kosmickrisp/bridge/mtl_encoder.h b/src/kosmickrisp/bridge/mtl_encoder.h
+index 9d215bc..a668894 100644
+--- a/src/kosmickrisp/bridge/mtl_encoder.h
++++ b/src/kosmickrisp/bridge/mtl_encoder.h
+@@ -9,6 +9,7 @@
+ 
+ #include "mtl_types.h"
+ 
++#include <stdbool.h>
+ #include <stdint.h>
+ 
+ /* Common encoder utils */
+@@ -105,6 +106,8 @@ void mtl_set_stencil_references(mtl_render_encoder *encoder, uint32_t front,
+ void mtl_set_front_face_winding(mtl_render_encoder *encoder,
+                                 enum mtl_winding winding);
+ 
++void mtl_set_wireframe(mtl_render_encoder *encoder, bool enabled);
++
+ void mtl_set_cull_mode(mtl_render_encoder *encoder, enum mtl_cull_mode mode);
+ 
+ void mtl_set_visibility_result_mode(mtl_render_encoder *encoder,
+diff --git a/src/kosmickrisp/bridge/mtl_encoder.m b/src/kosmickrisp/bridge/mtl_encoder.m
+index 82a5108..e7ca111 100644
+--- a/src/kosmickrisp/bridge/mtl_encoder.m
++++ b/src/kosmickrisp/bridge/mtl_encoder.m
+@@ -374,6 +374,15 @@
+    }
+ }
+ 
++void
++mtl_set_wireframe(mtl_render_encoder *encoder, bool enabled)
++{
++   @autoreleasepool {
++      id<MTL4RenderCommandEncoder> enc = (id<MTL4RenderCommandEncoder>)encoder;
++      [enc setTriangleFillMode:enabled ? MTLTriangleFillModeLines : MTLTriangleFillModeFill];
++   }
++}
++
+ void
+ mtl_set_cull_mode(mtl_render_encoder *encoder, enum mtl_cull_mode mode)
+ {
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_encoder.c b/src/kosmickrisp/bridge/stubs/mtl_encoder.c
+index 474f28a..10a59b8 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_encoder.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_encoder.c
+@@ -189,6 +189,11 @@ mtl_set_front_face_winding(mtl_render_encoder *encoder,
+ {
+ }
+ 
++void
++mtl_set_wireframe(mtl_render_encoder *encoder, bool enabled)
++{
++}
++
+ void
+ mtl_set_cull_mode(mtl_render_encoder *encoder, enum mtl_cull_mode mode)
+ {
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 011ce25..5f6c629 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1425,6 +1425,9 @@ kk_flush_dynamic_state(struct kk_cmd_buffer *cmd)
+       }
+    }
+ 
++   if (IS_DIRTY(RS_POLYGON_MODE))
++      mtl_set_wireframe(enc, dyn->rs.polygon_mode == VK_POLYGON_MODE_LINE);
++
+    if (IS_DIRTY(RS_CULL_MODE) || IS_DIRTY(IA_PRIMITIVE_TOPOLOGY) ||
+        IS_SHADER_DIRTY(GEOMETRY)) {
+       /* Only disable rendering if primitive type is culled. */
+@@ -1892,6 +1895,11 @@ kk_dispatch_draw(struct kk_cmd_buffer *cmd, struct kk_draw_data data)
+ {
+    mtl_render_encoder *enc = cs_get_render(cmd);
+ 
++   if (cmd->vk.dynamic_graphics_state.rs.polygon_mode == VK_POLYGON_MODE_POINT &&
++       (data.primitive_type == MTL_PRIMITIVE_TYPE_TRIANGLE ||
++        data.primitive_type == MTL_PRIMITIVE_TYPE_TRIANGLE_STRIP))
++      data.primitive_type = MTL_PRIMITIVE_TYPE_POINT;
++
+    if (kk_grid_is_indirect(data.grid)) {
+       if (data.index.el_size_B) {
+          struct kk_addr_range index_range =
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index a6e4a1c..f6fb2a2 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -233,6 +233,7 @@ kk_get_device_features(
+       .depthClamp = true,
+       .drawIndirectFirstInstance = true,
+       .dualSrcBlend = true,
++      .fillModeNonSolid = true,
+       .fragmentStoresAndAtomics = true,
+       .fullDrawIndexUint32 = true,
+       .geometryShader = true,
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 5d47d73..9356f91 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -109,6 +109,12 @@ has_static_depth_stencil_state(const struct vk_graphics_pipeline_state *state)
+       BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_DS_STENCIL_WRITE_MASK));
+ }
+ 
++static bool
++kk_polygon_points(const struct vk_graphics_pipeline_state *state)
++{
++   return state->rs && state->rs->polygon_mode == VK_POLYGON_MODE_POINT;
++}
++
+ struct kk_vs_key {
+    bool is_points;
+    struct vk_vertex_input_state vi;
+@@ -119,7 +125,7 @@ kk_populate_vs_key(struct kk_vs_key *key,
+                    const struct vk_graphics_pipeline_state *state)
+ {
+    memset(key, 0, sizeof(*key));
+-   key->is_points =
++   key->is_points = kk_polygon_points(state) ||
+       (state->ia->primitive_topology == VK_PRIMITIVE_TOPOLOGY_POINT_LIST);
+    key->vi = *state->vi;
+ }
+@@ -403,7 +409,7 @@ static void
+ kk_lower_hw_vs(nir_shader *nir, const struct vk_graphics_pipeline_state *state,
+                bool is_point)
+ {
+-   if (is_point)
++   if (is_point || kk_polygon_points(state))
+       NIR_PASS(_, nir, msl_ensure_vertex_point_size_output);
+    else
+       nir_shader_intrinsics_pass(nir, msl_nir_vs_remove_point_size_write,
+@@ -1526,6 +1532,9 @@ gather_graphics_pipeline_create_info(
+ 
+    info->vs.topology =
+       vk_primitive_topology_to_mtl_primitive_topology_class(topology);
++   if (kk_polygon_points(state) &&
++       info->vs.topology == MTL_PRIMITIVE_TOPOLOGY_CLASS_TRIANGLE)
++      info->vs.topology = MTL_PRIMITIVE_TOPOLOGY_CLASS_POINT;
+ }
+ 
+ static VkResult

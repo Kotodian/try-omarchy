@@ -272,7 +272,15 @@ composition are not supported.
 
 ## Experimental Vulkan
 
-The optional [MoltenVK source submodule](../third_party/MoltenVK) pins KhronosGroup/MoltenVK v1.4.2 for driver development. Run `git submodule update --init -- third_party/MoltenVK` from the repository root to check it out. The app still packages the Homebrew driver when Venus is enabled.
+The optional [MoltenVK source submodule](../third_party/MoltenVK) pins KhronosGroup/MoltenVK v1.4.2 for driver development. Run `git submodule update --init -- third_party/MoltenVK` from the repository root to check it out. The default Venus build uses the Homebrew driver.
+
+### Geometry shaders on Metal 4
+
+On Apple Silicon with macOS 26 or later, build the pinned Mesa driver with `make kosmickrisp`. Follow the [Mesa build prerequisites](https://gitlab.freedesktop.org/mesa/mesa/-/blob/c3d4571baa171bbab761008e3561b4fb02241ac9/docs/drivers/kosmickrisp.rst). Use Homebrew Bison ahead of the system version. The LLVM and SPIRV-LLVM-Translator major and minor versions must match. Provide static SPIRV-Tools libraries via pkg-config.
+
+Run `OMARCHY_VENUS_PREFIX="$(brew --prefix)" OMARCHY_KOSMICKRISP_PREFIX="$PWD/.build/kosmickrisp/install" make app` to package the driver. Shut down the VM fully before switching builds. The driver runs in the QEMU process.
+
+Run `make native` in the guest directory prepared below. It submits real Vulkan geometry shaders for point and triangle input with fill, wireframe and point rasterization. Confirm each run reports the Venus device. The experimental point mode draws triangle vertices directly. It does not reproduce triangle face culling or shared vertex multiplicity for strips. This build has not passed Vulkan conformance testing.
 
 ### Geometry shader experiment
 

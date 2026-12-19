@@ -359,3 +359,10 @@ clean-guest: clean
 .PHONY: geometry-check-files
 geometry-check-files:
 	bash macos/geometry/prepare.sh
+
+.PHONY: kosmickrisp kosmickrisp-sources
+kosmickrisp:
+	bash macos/build-kosmickrisp.sh
+
+kosmickrisp-sources:
+	bash macos/build-kosmickrisp.sh --prepare-only

@@ -236,6 +236,7 @@ def context(component: str, root: Path | None = None) -> dict[str, str]:
             "DEVELOPER_DIR",
             "OMARCHY_CODESIGN_IDENTITY",
             "OMARCHY_VENUS_PREFIX",
+            "OMARCHY_KOSMICKRISP_PREFIX",
             "SDKROOT",
             "SWIFTFLAGS",
         },
@@ -272,9 +273,17 @@ def fingerprint(root: Path, component: str, command: list[str]) -> str:
             opt = Path(prefix) / "opt"
             paths.extend((opt / path).resolve() for path in (
                 "vulkan-loader/lib/libvulkan.1.dylib", "vulkan-loader/LICENSE.txt",
-                "molten-vk/lib/libMoltenVK.dylib", "molten-vk/LICENSE",
-                "molten-vk/etc/vulkan/icd.d/MoltenVK_icd.json",
             ))
+            if kk := os.environ.get("OMARCHY_KOSMICKRISP_PREFIX"):
+                paths.extend((Path(kk) / path).resolve() for path in (
+                    "lib/libvulkan_kosmickrisp.dylib", "LICENSE",
+                    "share/vulkan/icd.d/kosmickrisp_icd.json",
+                ))
+            else:
+                paths.extend((opt / path).resolve() for path in (
+                    "molten-vk/lib/libMoltenVK.dylib", "molten-vk/LICENSE",
+                    "molten-vk/etc/vulkan/icd.d/MoltenVK_icd.json",
+                ))
         paths.append(Path(__file__).with_name("app_version.py").resolve())
     paths.append(Path(__file__).resolve())
 
