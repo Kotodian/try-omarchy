@@ -1,0 +1,14 @@
+[shell]
+setup_wizard_enabled = false
+
+[shell.panel]
+transparency_mode = "glass"
+
+[bar.main]
+background_opacity = 0.68
+compositor_blur = true
+margin_ends = 12
+margin_edge = 8
+
+[wallpaper.default]
+path = "~/.local/state/omarchy/current/background"

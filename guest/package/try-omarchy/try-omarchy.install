@@ -43,6 +43,7 @@ post_install() {
 
 # Removal undoes the install's enablement, so no unit link outlives its unit.
 pre_remove() {
+  rm -f /etc/systemd/system/greetd.service.d/90-try-omarchy.conf
   systemctl disable $_units >/dev/null 2>&1 || true
   systemctl --global disable $_user_units >/dev/null 2>&1 || true
 }

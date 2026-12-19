@@ -1,0 +1,67 @@
+hotkey-overlay { skip-at-startup; }
+prefer-no-csd
+cursor { hide-after-inactive-ms 1; }
+layout {
+    gaps 14
+    default-column-width { proportion 0.52; }
+    focus-ring {
+        width 2
+        active-color "#a9c4ff"
+        inactive-color "#8899bb44"
+    }
+}
+spawn-at-startup "noctalia"
+spawn-at-startup "omarchy-native-display-sync"
+window-rule {
+    geometry-corner-radius 18
+    clip-to-geometry true
+    background-effect {
+        blur true
+        xray true
+        liquid-glass {
+            refraction-strength 3.0
+            power-factor 10
+            refraction-power 1.0
+            glow-weight 0.0001
+            edge-lighting 0.2
+            saturation 0.9
+            vibrancy 0.2
+            adaptive-dim 0.2
+            adaptive-boost 0.2
+        }
+    }
+}
+layer-rule {
+    match namespace="^noctalia-(bar-.*|notification|dock|panel|attached-panel|osd|window-switcher)$"
+    background-effect {
+        xray false
+        liquid-glass {
+            refraction-strength 3.0
+            power-factor 10
+        }
+    }
+}
+binds {
+    Mod+Return { spawn "foot" "-o" "colors-dark.alpha=0.72" "-o" "colors-light.alpha=0.72"; }
+    Mod+Space { spawn "noctalia" "msg" "panel-toggle" "launcher"; }
+    Mod+S { spawn "noctalia" "msg" "panel-toggle" "control-center"; }
+    Mod+Comma { spawn "noctalia" "msg" "settings-toggle"; }
+    Mod+W { close-window; }
+    Mod+F { maximize-column; }
+    Mod+Shift+F { fullscreen-window; }
+    Mod+V { toggle-window-floating; }
+    Mod+O { toggle-overview; }
+    Mod+Shift+Slash { show-hotkey-overlay; }
+    Mod+Left { focus-column-left; }
+    Mod+Right { focus-column-right; }
+    Mod+Up { focus-window-or-workspace-up; }
+    Mod+Down { focus-window-or-workspace-down; }
+    Mod+Shift+Left { move-column-left; }
+    Mod+Shift+Right { move-column-right; }
+    Mod+1 { focus-workspace 1; }
+    Mod+2 { focus-workspace 2; }
+    Mod+3 { focus-workspace 3; }
+    Mod+4 { focus-workspace 4; }
+    Mod+5 { focus-workspace 5; }
+    Mod+Shift+E { quit; }
+}

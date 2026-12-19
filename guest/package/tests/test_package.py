@@ -27,6 +27,22 @@ def run(script, *args, env=None, check=True):
                           capture_output=True, text=True, check=check)
 
 
+class NiriSession(unittest.TestCase):
+    def test_glass_session(self):
+        for script in (PACKAGE.parent / "build-niri-glass.sh", LIB / "niri-session",
+                       LIB / "niri-greetd", FILES / "usr/bin/try-omarchy-desktop"):
+            self.assertTrue(os.access(script, os.X_OK))
+            subprocess.run(["bash", "-n", script], check=True)
+        config = FILES / "usr/share/try-omarchy/niri"
+        kdl = (config / "config.kdl").read_text()
+        self.assertIn('spawn-at-startup "noctalia"', kdl)
+        self.assertIn("liquid-glass {", kdl)
+        self.assertIn("niri-glass --session", (LIB / "niri-session").read_text())
+        self.assertIn('transparency_mode = "glass"', (config / "noctalia.toml").read_text())
+        dropin = FILES / "usr/lib/systemd/user/owed.service.d/90-try-omarchy.conf"
+        self.assertIn("ConditionEnvironment=!XDG_CURRENT_DESKTOP=niri", dropin.read_text())
+
+
 class PackageLayout(unittest.TestCase):
     def test_nothing_under_usr_local_and_no_kernel_command_line(self):
         for path in FILES.rglob("*"):
@@ -415,6 +431,19 @@ class DisplaySync(unittest.TestCase):
         run(FILES / "usr/bin/omarchy-native-display-sync", "--once", env=self.env)
         return self.log.read_text().splitlines() if self.log.exists() else []
 
+    def test_niri_applies_edid_and_mac_position_without_hyprctl(self):
+        self.connect("Virtual-1", self.PANEL)
+        self.layout.write_text("Virtual-1 0x458\n")
+        self.env["NIRI_SOCKET"] = "test"
+        niri = self.tmp / "bin/niri"
+        niri.write_text('#!/bin/bash\necho "$*" >>"$SYNC_LOG"\n')
+        niri.chmod(0o755)
+        self.assertEqual(self.sync(), [
+            f"msg output Virtual-1 {modeline(3024, 1964)}",
+            "msg output Virtual-1 scale 2",
+            "msg output Virtual-1 position set 0 458",
+        ])
+
     def test_places_each_output_as_the_mac_arranges_them(self):
         self.connect("Virtual-1", self.PANEL)
         self.connect("Virtual-2", self.EXTERNAL)
@@ -579,6 +608,16 @@ class DisplayReport(unittest.TestCase):
     def monitor(name, x, y, width, height, scale, **extra):
         return {"name": name, "x": x, "y": y, "width": width, "height": height, "scale": scale,
                 "transform": 0, "disabled": False, "mirrorOf": "none", **extra}
+
+    def test_niri_already_reports_logical_sizes(self):
+        niri = self.tmp / "bin/niri"
+        niri.write_text(f'#!/bin/bash\n[[ "$*" == "msg --json outputs" ]] && cat "{self.monitors}"\n')
+        niri.chmod(0o755)
+        self.env["NIRI_SOCKET"] = "test"
+        geometry = dict(x=-1512, y=0, width=1512, height=982)
+        self.assertEqual(self.report({"Virtual-1": {"logical": dict(geometry, scale=2)},
+                                      "Virtual-2": {"logical": None}}),
+                         {"outputs": [dict(geometry, name="Virtual-1")]})
 
     def test_reports_each_outputs_place_and_logical_size(self):
         self.assertEqual(self.report([

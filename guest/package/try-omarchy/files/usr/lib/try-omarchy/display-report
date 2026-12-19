@@ -68,9 +68,16 @@ def send(line):
 
 def report():
     try:
-        result = subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True, timeout=5)
-        outputs = layout(json.loads(result.stdout))
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, ZeroDivisionError):
+        niri = os.environ.get("NIRI_SOCKET")
+        command = ["niri", "msg", "--json", "outputs"] if niri else ["hyprctl", "monitors", "-j"]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=5, check=True)
+        monitors = json.loads(result.stdout)
+        if niri:
+            outputs = [{"name": name, **{key: output["logical"][key] for key in ("x", "y", "width", "height")}}
+                       for name, output in monitors.items() if output.get("logical")]
+        else:
+            outputs = layout(monitors)
+    except (OSError, AttributeError, subprocess.SubprocessError, ValueError, KeyError, TypeError, ZeroDivisionError):
         return
     if not outputs or len(outputs) > MAX_OUTPUTS:
         return

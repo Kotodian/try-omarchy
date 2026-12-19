@@ -53,6 +53,11 @@ trap 'rm -rf "$recipe"' EXIT
 )
 COPYFILE_DISABLE=1 tar -r "${tar_flags[@]}" -f "$recipe/recipe.tar" -C "$repo_dir" LICENSE
 
+if [[ -n ${NIRI_GLASS:-} ]]; then
+  install -m 0755 "$NIRI_GLASS" "$recipe/niri-glass"
+  COPYFILE_DISABLE=1 tar -r "${tar_flags[@]}" -f "$recipe/recipe.tar" -C "$recipe" niri-glass
+fi
+
 # makepkg refuses root: build as an unprivileged user from a copy of the recipe.
 docker run --rm -i --platform linux/arm64 --entrypoint /bin/bash \
   -v "$output:/output" "$builder_image" -c '

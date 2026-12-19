@@ -34,3 +34,11 @@ Omarchy runs as it does on any computer. Try Omarchy connects it to your Mac in 
 - **No Vulkan.** Apps that need it, such as Zed and Steam games, install but don't run.
 - **Some apps draw without the GPU.** Ghostty and Kitty use software rendering. They work, just with less acceleration.
 - **Nested virtualization is off.**
+
+## Niri-glass
+
+On a build with Niri-glass and Noctalia, run `sudo try-omarchy-desktop niri` in an Omarchy guest with greetd automatic login. Restart the VM to switch. Run `sudo try-omarchy-desktop hyprland` and restart to return to the original desktop.
+
+Command+Return opens Foot, Command+Space opens the Noctalia launcher, and Command+S shows the control center. Use Command+Left and Command+Right to move between columns. Command+O opens the overview.
+
+Noctalia manages the wallpaper in this session. Choose one in its settings or run `noctalia msg wallpaper-set "$HOME/Pictures/beach.png"` with your image path. This choice stays in the VM.

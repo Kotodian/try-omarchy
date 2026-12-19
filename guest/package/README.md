@@ -218,3 +218,11 @@ wait forever for a page flip there and leave the desktop black
 ([#429](https://github.com/omacom/try-omarchy/issues/429),
 [aquamarine#343](https://github.com/hyprwm/aquamarine/issues/343)). The line
 goes once Omarchy's aarch64 Aquamarine carries the upstream fix.
+
+## Optional Niri-glass desktop
+
+Run `make niri-glass` in an aarch64 Linux checkout with Rust, Git, the [niri build dependencies](https://github.com/niri-wm/niri/wiki/Getting-Started) and libdisplay-info 0.3 matching the guest. The build applies [Niri-glass](https://github.com/zaroutt/Niri-glass) to its pinned niri revision and validates the session configuration. Copy `dist/niri/niri-glass` to the same location on the Mac when building on a separate machine.
+
+Run `make guest NIRI_GLASS="$PWD/dist/niri/niri-glass"` on the Mac. Keep that variable set for subsequent builds of this variant. For an existing test VM use `make guest-package NIRI_GLASS="$PWD/dist/niri/niri-glass"` and install niri, noctalia, foot and xwayland-satellite separately in the guest. The package upgrade itself remains offline.
+
+The session uses Omarchy's greetd autologin entry. The default session and its login files stay intact. See [desktop selection](../../manual/omarchy-on-a-mac.md#niri-glass).

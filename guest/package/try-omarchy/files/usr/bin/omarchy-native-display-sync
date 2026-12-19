@@ -388,7 +388,7 @@ apply_connected_modes() {
 
     connector_name=${connector##*/}
     output=${connector_name#*-}
-    if user_configures_output "$output"; then
+    if [[ -z ${NIRI_SOCKET:-} ]] && user_configures_output "$output"; then
       continue
     fi
     IFS='|' read -r panel_position panel_scale <<<"$(panel_setting "$output")"
@@ -405,6 +405,16 @@ apply_connected_modes() {
       position=$panel_position
     elif [[ $placement == auto ]]; then
       position=$(host_position "$output")
+    fi
+
+    if [[ -n ${NIRI_SOCKET:-} ]]; then
+      read -ra timing <<<"$mode"
+      niri msg output "$output" "${timing[@]}" || continue
+      niri msg output "$output" scale "$scale" || continue
+      if [[ $position != auto ]]; then
+        niri msg output "$output" position set "${position%x*}" "${position#*x}" || true
+      fi
+      continue
     fi
 
     # Aquamarine 0.14 does not refresh its mode cache when an existing DRM
@@ -433,6 +443,9 @@ apply_connected_modes() {
     fi
   done
   shopt -u nullglob
+  if [[ -n ${NIRI_SOCKET:-} ]]; then
+    /usr/lib/try-omarchy/display-report || true
+  fi
 }
 
 # Startup, a DRM hotplug event and a config reload (--once) can resync at the

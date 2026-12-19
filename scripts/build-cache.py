@@ -260,6 +260,8 @@ def fingerprint(root: Path, component: str, command: list[str]) -> str:
     )
 
     paths = component_files(root, component)
+    if component in {"guest-package", "guest"} and os.environ.get("NIRI_GLASS"):
+        paths.append(Path(os.environ["NIRI_GLASS"]).resolve())
     if component == "app":
         digest.update(
             json.dumps(build_version(root), sort_keys=True, separators=(",", ":")).encode()

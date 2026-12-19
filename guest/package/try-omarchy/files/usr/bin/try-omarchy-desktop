@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+dir=/etc/systemd/system/greetd.service.d
+case ${1:-} in
+  niri)
+    for program in /usr/lib/try-omarchy/niri-glass /usr/bin/{noctalia,niri-session,niri,foot}; do
+      [[ -x $program ]] || { echo "Missing $program" >&2; exit 1; }
+    done
+    grep -Fxq '[initial_session]' /etc/greetd/config.toml || { echo "Requires Omarchy greetd autologin" >&2; exit 1; }
+    install -d "$dir"
+    printf '[Service]\nExecStart=\nExecStart=/usr/lib/try-omarchy/niri-greetd\n' >"$dir/90-try-omarchy.conf"
+    ;;
+  hyprland) rm -f "$dir/90-try-omarchy.conf" ;;
+  *) echo "Usage: try-omarchy-desktop niri|hyprland" >&2; exit 2 ;;
+esac
+systemctl daemon-reload
+echo "Desktop selected for next boot: $1"
