@@ -1,0 +1,8 @@
+[Unit]
+Description=GAMUT Material Shell
+PartOf=graphical-session.target
+After=graphical-session.target
+[Service]
+ExecStart=%h/.local/bin/gamut --shell-daemon
+Restart=on-failure
+RestartSec=3

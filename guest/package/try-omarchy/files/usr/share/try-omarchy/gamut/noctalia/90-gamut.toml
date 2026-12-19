@@ -1,0 +1,8 @@
+[bar.main]
+enabled = false
+
+[dock]
+enabled = false
+
+[wallpaper]
+enabled = false

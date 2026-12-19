@@ -28,6 +28,23 @@ def run(script, *args, env=None, check=True):
 
 
 class NiriSession(unittest.TestCase):
+    def test_optional_gamut_profile(self):
+        profile = FILES / "usr/share/try-omarchy/gamut"
+        units = profile / "systemd/user"
+        override = (units / "niri.service.d/zz-gamut.conf").read_text()
+        self.assertIn("niri-glass --session --config %h/.config/niri/config.kdl", override)
+        config = (profile / "niri/config.kdl").read_text()
+        self.assertIn('include "/usr/share/try-omarchy/niri/config.kdl"', config)
+        self.assertLess(config.index('include "material-shell.kdl"'), config.index("place-within-backdrop false"))
+        for unit, command in (("gamut-shell", "%h/.local/bin/gamut --shell-daemon"), ("gamut-waybar", "/usr/bin/waybar")):
+            self.assertIn(f'"{unit}.service"', config)
+            self.assertIn(f"ExecStart={command}", (units / f"{unit}.service").read_text())
+        noctalia = (profile / "noctalia/90-gamut.toml").read_text()
+        for section in ("bar.main", "dock", "wallpaper"):
+            self.assertIn(f"[{section}]\nenabled = false", noctalia)
+        settings = (profile / "material-shell/settings.ini").read_text()
+        self.assertIn("[system]\nkbd_repeat_delay=500", settings)
+
     def test_software_menu(self):
         software = load(FILES / "usr/bin/try-omarchy-software", "software")
         with tempfile.TemporaryDirectory() as folder:

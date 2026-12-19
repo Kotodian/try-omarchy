@@ -226,3 +226,33 @@ Run `make niri-glass` in an aarch64 Linux checkout with Rust, Git, the [niri bui
 Run `make guest NIRI_GLASS="$PWD/dist/niri/niri-glass"` on the Mac. Keep that variable set for subsequent builds of this variant. For an existing test VM use `make guest-package NIRI_GLASS="$PWD/dist/niri/niri-glass"` and install niri, noctalia, foot and xwayland-satellite separately in the guest. The package upgrade itself remains offline.
 
 The session uses Omarchy's greetd autologin entry. The default session and its login files stay intact. See [desktop selection](../../manual/omarchy-on-a-mac.md#niri-glass).
+
+### Optional GAMUT profile
+
+Use a fresh Niri-glass account with the [GAMUT build and runtime dependencies](https://github.com/Kuimuztion/GAMUT/blob/676aadcc34339796b2ce96b98835eca1de8dc758/README.md#arch-linux). On Arch Linux ARM use `otf-material-icons` for Material Icons. The guest package ships only the profile. The following one-time setup needs network access and runs as the desktop user in a Niri terminal. GAMUT generates Waybar and Niri configuration and may also change GTK, Mako and Kitty settings.
+
+```bash
+(
+  set -eu
+  : "${NIRI_SOCKET:?Run from Niri}"
+  profile=/usr/share/try-omarchy/gamut
+  cd "$HOME"
+  for path in niri/config.kdl niri/material-shell.kdl material-shell waybar noctalia/90-gamut.toml systemd/user/niri.service.d/zz-gamut.conf systemd/user/gamut-{shell,waybar}.service; do
+    if [[ -e .config/$path || -L .config/$path ]]; then
+      echo "Existing configuration: $path" >&2
+      exit 1
+    fi
+  done
+  git clone https://github.com/Kuimuztion/GAMUT.git .local/src/GAMUT
+  git -C .local/src/GAMUT checkout --detach 676aadcc34339796b2ce96b98835eca1de8dc758
+  make -C .local/src/GAMUT -j4
+  make -C .local/src/GAMUT install PREFIX="$HOME/.local"
+  cp -r "$profile"/{niri,material-shell} .config/
+  .local/bin/gamut --wallpaper "$HOME/.local/share/gamut/wallpapers/default.png" --apply
+  /usr/lib/try-omarchy/niri-glass validate -c "$HOME/.config/niri/config.kdl"
+  cp -r "$profile"/{noctalia,systemd} .config/
+  systemctl --user daemon-reload
+)
+```
+
+Sign out and back in to start the [GAMUT desktop](../../manual/omarchy-on-a-mac.md#gamut).

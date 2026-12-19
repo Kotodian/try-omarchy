@@ -46,3 +46,9 @@ Command+Shift+Space opens Omarchy Apps and Packages. Choose Apps to launch an ap
 Windows use 80% opacity so the glass effect shows through. Command+Shift+G toggles this for the focused window. Foot uses its own background transparency. Full-screen windows keep their original opacity.
 
 Noctalia manages the wallpaper in this session. Choose one in its settings or run `noctalia msg wallpaper-set "$HOME/Pictures/beach.png"` with your image path. This choice stays in the VM.
+
+### GAMUT
+
+The [optional GAMUT profile](../guest/package/README.md#optional-gamut-profile) adds a Waybar top bar, a Material Shell dock and GAMUT's default wallpaper. Noctalia still provides the launcher and control center. Press Command+Shift+Comma for GAMUT settings or Command+H for the Hub. Change the wallpaper in GAMUT settings.
+
+Key repeat starts after half a second. Adjust the keyboard repeat delay in GAMUT settings if you prefer a different pace.

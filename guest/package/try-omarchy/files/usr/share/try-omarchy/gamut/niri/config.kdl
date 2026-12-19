@@ -1,0 +1,14 @@
+include "/usr/share/try-omarchy/niri/config.kdl"
+workspace "1"
+workspace "2"
+workspace "3"
+spawn-at-startup "systemctl" "--user" "start" "gamut-shell.service" "gamut-waybar.service"
+binds {
+    Mod+Shift+Comma hotkey-overlay-title="GAMUT settings" { spawn "gamut"; }
+    Mod+H hotkey-overlay-title="GAMUT Hub" { spawn "gamut" "--hub"; }
+}
+include "material-shell.kdl"
+layer-rule {
+    match namespace="^(wallpaper|material-shell-wallpaper)$"
+    place-within-backdrop false
+}

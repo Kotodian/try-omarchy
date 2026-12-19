@@ -1,0 +1,8 @@
+[Unit]
+Description=GAMUT top bar
+PartOf=graphical-session.target
+After=graphical-session.target gamut-shell.service
+[Service]
+ExecStart=/usr/bin/waybar
+Restart=on-failure
+RestartSec=3
