@@ -136,7 +136,7 @@ test-guest:
 
 test-fido-simulated:
 	@mkdir -p "$(ROOT)/macos/.build/module-cache/swift" "$(ROOT)/macos/.build/module-cache/clang"
-	@cd "$(ROOT)/macos" && SWIFT_MODULECACHE_PATH="$(ROOT)/macos/.build/module-cache/swift" CLANG_MODULE_CACHE_PATH="$(ROOT)/macos/.build/module-cache/clang" swift test --disable-sandbox --filter FIDO
+	@cd "$(ROOT)/macos" && SWIFT_MODULECACHE_PATH="$(ROOT)/macos/.build/module-cache/swift" CLANG_MODULE_CACHE_PATH="$(ROOT)/macos/.build/module-cache/clang" swift test --disable-sandbox $(SWIFT_TEST_FLAGS) --filter FIDO
 	@PYTHONDONTWRITEBYTECODE=1 python3 "$(ROOT)/guest/package/tests/test_fido.py"
 	@PYTHONDONTWRITEBYTECODE=1 python3 "$(ROOT)/guest/package/tests/test_fido_simulated.py"
 
@@ -164,9 +164,16 @@ BASE ?= main
 test-guest-install:
 	@"$(ROOT)/guest/tests/package-check.sh" --base "$(BASE)" --cache "$(ROOT)/.build/pacman-cache"
 
+CLT_TEST_PLUGIN := /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
+ifeq ($(shell xcode-select -p 2>/dev/null),/Library/Developer/CommandLineTools)
+ifneq ($(wildcard $(CLT_TEST_PLUGIN)/libTestingMacros.dylib),)
+SWIFT_TEST_FLAGS := -Xswiftc -plugin-path -Xswiftc $(CLT_TEST_PLUGIN)
+endif
+endif
+
 test-swift:
 	@mkdir -p $(ROOT)/macos/.build/module-cache/swift $(ROOT)/macos/.build/module-cache/clang
-	@cd $(ROOT)/macos && SWIFT_MODULECACHE_PATH=$(ROOT)/macos/.build/module-cache/swift CLANG_MODULE_CACHE_PATH=$(ROOT)/macos/.build/module-cache/clang swift test --disable-sandbox
+	@cd $(ROOT)/macos && SWIFT_MODULECACHE_PATH=$(ROOT)/macos/.build/module-cache/swift CLANG_MODULE_CACHE_PATH=$(ROOT)/macos/.build/module-cache/clang swift test --disable-sandbox $(SWIFT_TEST_FLAGS)
 
 test-shell: $(SHELL_TEST_TARGETS)
 
