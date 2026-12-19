@@ -64,6 +64,19 @@ case ${OMARCHY_QEMU_GPU_NESTED_VIRT:-0} in
   0) probe_nested=0 ;;
   *) fail "OMARCHY_QEMU_GPU_NESTED_VIRT must be 0 or 1" ;;
 esac
+gpu_features=
+venus_manifest="$resources_dir/runtime/MoltenVK_icd.json"
+venus_default=0
+[[ ! -f $venus_manifest ]] || venus_default=1
+case ${OMARCHY_QEMU_GPU_VENUS:-$venus_default} in
+  0) ;;
+  1)
+    [[ -f $venus_manifest && -f $resources_dir/runtime/lib/libvulkan.1.dylib &&
+       -f $resources_dir/runtime/lib/libMoltenVK.dylib ]] || fail "Venus requires a bundled Vulkan loader and MoltenVK"
+    gpu_features=',blob=on,hostmem=2G,venus=on'
+    ;;
+  *) fail "OMARCHY_QEMU_GPU_VENUS must be 0 or 1" ;;
+esac
 [[ -d $guest_input && ! -L $guest_input ]] || fail "guest directory is missing or unsafe: $guest_input"
 guest_dir=$(cd "$guest_input" && pwd -P)
 
@@ -837,7 +850,7 @@ qemu_args=(
   -qmp "unix:$qmp_socket,server=on,wait=off"
   -drive "if=none,id=omarchy-root,file=${working_disk//,/,,},format=raw,media=disk,cache=writeback"
   -device 'virtio-blk-pci,drive=omarchy-root,serial=omarchy-root,bootindex=0'
-  -device "virtio-gpu-gl-pci,id=omarchy-gpu,max_outputs=$display_count,xres=$gpu_xres,yres=$gpu_yres,romfile="
+  -device "virtio-gpu-gl-pci,id=omarchy-gpu,max_outputs=$display_count,xres=$gpu_xres,yres=$gpu_yres,romfile=$gpu_features"
   -display "cocoa,gl=on,show-cursor=on,zoom-to-fit=on,full-screen=$full_screen,full-grab=on,immersive=$immersive,swap-opt-cmd=off$cocoa_host_keys$cocoa_media_keys$cocoa_release_key"
   -device 'virtio-keyboard-pci,romfile='
   -device 'virtio-tablet-pci,romfile='
@@ -941,7 +954,11 @@ echo "[qemu-gpu] Port forwarding: $port_forwarding_summary" >&2
 [[ -z $shared_folder ]] || echo "[qemu-gpu] Shared folder: $shared_folder (guest ~/$shared_folder_name)" >&2
 [[ -z $previous_disk ]] || echo "[qemu-gpu] Previous VM attached read-only: $previous_disk" >&2
 echo '[qemu-gpu] Launch phase: starting' >&2
-"$qemu_exec" "${qemu_args[@]}" &
+if [[ -n $gpu_features ]]; then
+  VK_DRIVER_FILES="$venus_manifest" "$qemu_exec" "${qemu_args[@]}" &
+else
+  "$qemu_exec" "${qemu_args[@]}" &
+fi
 qemu_pid=$!
 printf '%s\n' "$qemu_pid" >"$work_dir/.qemu.pid"
 

@@ -31,7 +31,7 @@ Omarchy runs as it does on any computer. Try Omarchy connects it to your Mac in 
 
 - **No suspend.** Omarchy hides Suspend and Hibernate. When the Mac sleeps, the VM pauses with it.
 - **Video decoding uses the CPU,** so high-resolution playback can stutter.
-- **No Vulkan.** Apps that need it, such as Zed and Steam games, install but don't run.
+- **Vulkan is experimental.** Local builds with Venus can use the Apple GPU. Install `vulkan-virtio` and `vulkan-tools` in the guest. Check for `Virtio-GPU Venus (Apple …)` in `vulkaninfo --summary`, then run `vkcube --wsi wayland`. Older kernels and drivers may lack host page alignment support. Game compatibility varies.
 - **Some apps draw without the GPU.** Ghostty and Kitty use software rendering. They work, just with less acceleration.
 - **Nested virtualization is off.**
 

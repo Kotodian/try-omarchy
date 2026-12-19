@@ -272,6 +272,11 @@ install -m 0644 "$macos_dir/Credits.rtf" "$contents/Resources/Credits.rtf"
 install -m 0644 "$repo_dir/LICENSE" "$contents/Resources/LICENSE"
 install -m 0644 "$generated_icon" "$contents/Resources/TryOmarchy.icns"
 ditto "$runtime_source" "$contents/Resources/runtime"
+if [[ -n ${OMARCHY_VENUS_PREFIX:-} ]]; then
+  [[ $configuration != production ]] || { echo "Venus is for local builds only" >&2; exit 1; }
+  "$macos_dir/stage-venus.sh" "$OMARCHY_VENUS_PREFIX" "$contents/Resources/runtime"
+  "$dependency_bundler" "$contents/Resources/runtime"
+fi
 install -m 0755 "$macos_dir/run-qemu-gpu.sh" "$contents/Resources/scripts/run-qemu-gpu.sh"
 install -m 0644 "$macos_dir/qemu-port-forwarding.sh" \
   "$contents/Resources/scripts/qemu-port-forwarding.sh"

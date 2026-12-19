@@ -302,6 +302,17 @@ mv "$test_root/vm.json" "$state/shell/vm.json"
 # --- immersive mode gets one virtio-gpu head per Mac display ------------------------
 output=$(launch)
 assert_contains "$output" "virtio-gpu-gl-pci,id=omarchy-gpu,max_outputs=1,xres=3024,yres=1964,"
+assert_not_contains "$output" "venus=on"
+output=$(OMARCHY_QEMU_GPU_VENUS=1 launch) && fail "missing Venus runtime launched"
+assert_contains "$output" "Venus requires a bundled Vulkan loader and MoltenVK"
+mkdir -p "$resources/runtime/lib"
+touch "$resources/runtime/MoltenVK_icd.json" "$resources/runtime/lib/libvulkan.1.dylib" "$resources/runtime/lib/libMoltenVK.dylib"
+assert_not_contains "$(OMARCHY_QEMU_GPU_VENUS=0 launch)" "venus=on"
+output=$(launch)
+assert_contains "$output" "romfile=,blob=on,hostmem=2G,venus=on"
+rm "$resources/runtime/MoltenVK_icd.json" "$resources/runtime/lib/libvulkan.1.dylib" "$resources/runtime/lib/libMoltenVK.dylib"
+output=$(OMARCHY_QEMU_GPU_VENUS=invalid launch) && fail "invalid Venus setting launched"
+assert_contains "$output" "OMARCHY_QEMU_GPU_VENUS must be 0 or 1"
 # A window keeps the first mode of old; a bad answer or none does too.
 output=$(OMARCHY_QEMU_GPU_IMMERSIVE=0 launch)
 assert_contains "$output" "max_outputs=1,xres=1920,yres=1080,"

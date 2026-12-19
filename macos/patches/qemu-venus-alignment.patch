@@ -1,0 +1,14 @@
+--- a/hw/display/virtio-gpu-base.c
++++ b/hw/display/virtio-gpu-base.c
+@@ -236,2 +236,5 @@
+     g->virtio_config.num_scanouts = cpu_to_le32(g->conf.max_outputs);
++    if (virtio_gpu_venus_enabled(g->conf)) {
++        g->virtio_config.blob_alignment = cpu_to_le32(getpagesize());
++    }
+     virtio_init(VIRTIO_DEVICE(g), VIRTIO_ID_GPU,
+@@ -272,2 +275,5 @@
+         features |= (1 << VIRTIO_GPU_F_RESOURCE_BLOB);
++        if (virtio_gpu_venus_enabled(g->conf)) {
++            features |= (1 << VIRTIO_GPU_F_BLOB_ALIGNMENT);
++        }
+     }

@@ -77,4 +77,29 @@ dependencies=$(otool -L "$runtime/bin/fixture")
 [[ $dependencies != *'/private/omarchy-build/'* ]] || \
   fail "executable retained its build-machine dependency"
 
+
+prefix="$test_root/brew"
+loader="$prefix/opt/vulkan-loader"
+driver="$prefix/opt/molten-vk"
+mkdir -p "$loader/lib" "$driver/lib" "$driver/etc/vulkan/icd.d"
+cp "$runtime/lib/libfixture.dylib" "$loader/lib/libvulkan.1.dylib"
+cp "$runtime/lib/libfixture.dylib" "$driver/lib/libMoltenVK.dylib"
+echo license >"$loader/LICENSE.txt"
+echo license >"$driver/LICENSE"
+echo '{"ICD":{"library_path":"/build/libMoltenVK.dylib","is_portability_driver":true}}' >"$driver/etc/vulkan/icd.d/MoltenVK_icd.json"
+"$native_dir/stage-venus.sh" "$prefix" "$runtime"
+"$bundler" "$runtime" >/dev/null
+"$bundler" --verify-only "$runtime" >/dev/null
+python3 - "$runtime" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+icd = json.loads((root / "MoltenVK_icd.json").read_text())["ICD"]
+assert icd["is_portability_driver"]
+assert (root / icd["library_path"]).resolve() == root / "lib/libMoltenVK.dylib"
+for name in ("lib/libvulkan.1.dylib", "lib/libMoltenVK.dylib", "Vulkan-Loader-LICENSE.txt", "MoltenVK-LICENSE.txt"):
+    assert (root / name).is_file(), name
+PY
 echo 'runtime relocation tests passed'

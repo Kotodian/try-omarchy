@@ -1,0 +1,164 @@
+--- a/server/render_socket.c
++++ b/server/render_socket.c
+@@ -54,5 +54,5 @@
+ {
+ #ifdef __APPLE__
+-   int type = SOCK_SEQPACKET;
++   int type = SOCK_STREAM;
+ #else
+    int type = SOCK_SEQPACKET;
+@@ -168,4 +168,7 @@
+       }
+ 
++      if (!s && state == SOCKET_STATE_FIRST_MSG)
++         return false;
++
+       if (state == SOCKET_STATE_FIRST_MSG) {
+          _msg_controllen = _msg.msg_controllen;
+@@ -176,8 +179,8 @@
+       }
+ 
+-      if (unlikely(_msg.msg_flags & MSG_CTRUNC ||
++      if (unlikely(!s || _msg.msg_flags & MSG_CTRUNC ||
+                    (socket->is_seqpacket &&
+-                     (_msg.msg_flags & MSG_TRUNC) ||
+-                      _msg.msg_iov[0].iov_len != (size_t)s))) {
++                     ((_msg.msg_flags & MSG_TRUNC) ||
++                      _msg.msg_iov[0].iov_len != (size_t)s)))) {
+          render_log("failed to receive message: truncated or incomplete");
+ 
+@@ -202,4 +205,6 @@
+       if (!want && state == SOCKET_STATE_HEADER) {
+          want = ntohl(hdr.length);
++         if (!want || (size_t)want > msg->msg_iov[0].iov_len)
++            return false;
+          _msg.msg_iov[0].iov_base = msg->msg_iov[0].iov_base;
+          _msg.msg_iov[0].iov_len = want;
+--- a/src/proxy/proxy_socket.c
++++ b/src/proxy/proxy_socket.c
+@@ -44,5 +44,5 @@
+ {
+ #ifdef __APPLE__
+-   int type = SOCK_SEQPACKET;
++   int type = SOCK_STREAM;
+ #else
+    int type = SOCK_SEQPACKET;
+@@ -177,4 +177,7 @@
+       }
+ 
++      if (!s && state == SOCKET_STATE_FIRST_MSG)
++         return false;
++
+       if (state == SOCKET_STATE_FIRST_MSG) {
+          _msg_controllen = _msg.msg_controllen;
+@@ -185,8 +188,8 @@
+       }
+ 
+-      if (unlikely(_msg.msg_flags & MSG_CTRUNC ||
++      if (unlikely(!s || _msg.msg_flags & MSG_CTRUNC ||
+                    (socket->is_seqpacket &&
+-                     (_msg.msg_flags & MSG_TRUNC) ||
+-                      _msg.msg_iov[0].iov_len != (size_t)s))) {
++                     ((_msg.msg_flags & MSG_TRUNC) ||
++                      _msg.msg_iov[0].iov_len != (size_t)s)))) {
+          proxy_log("failed to receive message: truncated or incomplete");
+ 
+@@ -207,4 +210,6 @@
+       if (!want && state == SOCKET_STATE_HEADER) {
+          want = ntohl(hdr.length);
++         if ((size_t)want != msg->msg_iov[0].iov_len)
++            return false;
+          _msg.msg_iov[0].iov_base = msg->msg_iov[0].iov_base;
+          _msg.msg_iov[0].iov_len = want;
+--- a/src/proxy/proxy_renderer.c
++++ b/src/proxy/proxy_renderer.c
+@@ -16,5 +16,5 @@
+ proxy_renderer_init(const struct proxy_renderer_cbs *cbs, uint32_t flags)
+ {
+-   bool in_process = !(flags & VIRGL_RENDERER_RENDER_SERVER);
++   bool in_process = true;
+ 
+    assert(flags & VIRGL_RENDERER_NO_VIRGL);
+--- a/src/virglrenderer.c
++++ b/src/virglrenderer.c
+@@ -1302,5 +1302,5 @@
+    struct virgl_context *ctx = NULL;
+    struct virgl_resource *res = virgl_resource_lookup(res_handle);
+-   if (!res || res->mapped)
++   if (!res || res->mapped || (!res->pipe_resource && res->map_size % getpagesize()))
+       return -EINVAL;
+ 
+@@ -1363,4 +1363,7 @@
+ int virgl_renderer_resource_map_fixed(uint32_t res_handle, void *addr)
+ {
++#ifdef __APPLE__
++   return -EOPNOTSUPP;
++#endif
+    void *map = NULL;
+    struct virgl_context *ctx = NULL;
+--- a/src/venus/vkr_device.c
++++ b/src/venus/vkr_device.c
+@@ -73,4 +73,5 @@
+    struct vn_info_extension_table ext_table;
+    vkr_extension_table_init(&ext_table, exts, count);
++   ext_table.EXT_external_memory_metal = dev->physical_device->EXT_external_memory_metal;
+ 
+    vn_util_init_device_proc_table(dev->base.handle.device, vk->GetDeviceProcAddr,
+--- a/src/venus/venus-protocol/vn_protocol_renderer_info.h
++++ b/src/venus/venus-protocol/vn_protocol_renderer_info.h
+@@ -41,5 +41,4 @@
+          bool EXT_external_memory_acquire_unmodified;
+          bool EXT_external_memory_dma_buf;
+-         bool EXT_external_memory_metal;
+          bool EXT_filter_cubic;
+          bool EXT_fragment_shader_interlock;
+@@ -203,4 +202,5 @@
+       };
+    };
++   bool EXT_external_memory_metal;
+ };
+ 
+--- a/src/venus/vkr_device_memory.c
++++ b/src/venus/vkr_device_memory.c
+@@ -388,6 +388,5 @@
+       } else if (physical_dev->is_metal_export_supported) {
+          assert(physical_dev->is_dma_buf_emulated);
+-         /* Align to 4KiB, which is what Linux expects */
+-         alloc_info->allocationSize = align(alloc_info->allocationSize, 0x1000);
++         alloc_info->allocationSize = align64(alloc_info->allocationSize, getpagesize());
+          if (!export_info) {
+             local_export_info = (const VkExportMemoryAllocateInfo){
+@@ -658,4 +657,6 @@
+          .handleType = handle_type,
+       };
++      if (!vk->GetMemoryMetalHandleEXT || blob_size > mem->allocation_size)
++         return false;
+       VkResult ret = vk->GetMemoryMetalHandleEXT(mem->device->base.handle.device, &metal_info, &metal_heap);
+       if (ret != VK_SUCCESS) {
+--- a/src/venus/vkr_physical_device.c
++++ b/src/venus/vkr_physical_device.c
+@@ -312,12 +312,9 @@
+    uint32_t emulated_count = 0;
+    physical_dev->is_dma_buf_emulated = !physical_dev->EXT_external_memory_dma_buf && physical_dev->EXT_external_memory_metal;
+-   emulated_count += 2*physical_dev->is_dma_buf_emulated;
++   emulated_count += physical_dev->is_dma_buf_emulated;
+    emulated_count += !physical_dev->EXT_image_drm_format_modifier;
+    emulated_count += !physical_dev->EXT_queue_family_foreign;
+    exts = realloc(exts, sizeof(*exts) * (advertised_count + emulated_count));
+    if (physical_dev->is_dma_buf_emulated) {
+-      strcpy(prop.extensionName, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
+-      prop.specVersion = vkr_extension_get_spec_version(prop.extensionName);
+-      exts[advertised_count++] = prop;
+       strcpy(prop.extensionName, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
+       prop.specVersion = vkr_extension_get_spec_version(prop.extensionName);
+--- a/src/venus/vkr_library.c
++++ b/src/venus/vkr_library.c
+@@ -37,6 +37,6 @@
+ 
+ #ifdef __APPLE__
+-#define LIBVULKAN1 "libvulkan.1.dylib"
+-#define LIBVULKAN  "libvulkan.dylib"
++#define LIBVULKAN1 "@loader_path/libvulkan.1.dylib"
++#define LIBVULKAN  "@loader_path/libvulkan.dylib"
+ #else
+ #define LIBVULKAN1 "libvulkan.so.1"

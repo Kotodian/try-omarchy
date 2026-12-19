@@ -54,6 +54,7 @@ while (($#)); do
 done
 
 native_dir=$(cd "$(dirname "$0")" && pwd -P)
+qemu_venus_alignment_patch="$native_dir/patches/qemu-venus-alignment.patch"
 texture_patch="$native_dir/patches/qemu-texture-borrowing-11.1.patch"
 gpu_fix_patch="$native_dir/patches/qemu-gpu-spike-resolution-fix.patch"
 identity_patch="$native_dir/patches/qemu-cocoa-product-identity.patch"
@@ -97,6 +98,7 @@ host_shortcuts_patch="$native_dir/patches/qemu-cocoa-host-shortcuts.patch"
 release_key_patch="$native_dir/patches/qemu-cocoa-release-key.patch"
 virgl_native_patch="$native_dir/patches/virgl-native-opengl.patch"
 virgl_upload_flush_patch="$native_dir/patches/virgl-ctx0-upload-flush.patch"
+virgl_venus_metal_patch="$native_dir/patches/virgl-venus-metal.patch"
 virgl_core_profile_bit_patch="$native_dir/patches/virgl-core-profile-bit.patch"
 prepare_runtime="$native_dir/prepare-qemu-gpu-runtime.sh"
 pinned_bottles="$native_dir/pinned-runtime-bottles.sh"
@@ -107,6 +109,7 @@ qemu_archive_name="$qemu_root.tar.gz"
 qemu_url="https://gitlab.com/qemu-project/qemu/-/archive/$qemu_commit/$qemu_archive_name"
 qemu_sha256=7563781d7dec46f11509801e027f852597235d29ca7afa44a07ed9d8b108b8cd
 
+qemu_venus_alignment_patch_sha256=f79fba107a5c2108a34b2dfe1c780223e20078b20d97189d2ff369cc205eb11b
 texture_patch_sha256=b8e107ecd82813854bac7f6bb110722f52937d64b6f98611c4dd02842977fc2f
 gpu_fix_patch_sha256=b554e1ef9910d0891d69ee0fe84e479559c057dc28291e36e1524031808fc69f
 identity_patch_sha256=85eaafda1d0f71b8cb8348cdc8135b42cd719b6e62847734b0004ca4b511df8d
@@ -134,6 +137,7 @@ mapped_sections_patch_sha256=2991378d565faeaf114bb5948bfa9ad05c39b078e4e1f4c2a67
 fence_poll_patch_sha256=1ac407bdb617dfc52d004d0ebd0d07641d920f7d3a9756223c6426a207fb1499
 virgl_native_patch_sha256=692ed73cf88780b4c0e04c56e3cfb21cec761768dea909d755624e07d82fc60c
 virgl_upload_flush_patch_sha256=e5de1617bfeeb2e0ea0fa5cc5c4192f34c896c86efc51e0f68cfa14057afcac0
+virgl_venus_metal_patch_sha256=00202321b63bd120bfbdce92bee4b844764869e11bcc55370baff991d2d5454c
 virgl_core_profile_bit_patch_sha256=4a701285eaa7c1139167369bd9574d8cbb9ed477c165ec420d5f431f03dc672d
 strchrnul_patch_sha256=ec1048dd0e8ebe53bf7e8a3bca9bf2f5f4336cd607d4cd077437470e9a32094a
 usb_exact_bus_patch_sha256=5e39159171295c566d014a1ef2744130f80fa02b742c349fa47373b00ae697ec
@@ -591,6 +595,8 @@ verify_file_sha "Try Omarchy Darwin main-loop QoS patch" \
 
 log "Applying the exact render, identity, display, immersive, pause-ownership, audio, folder, Darwin compatibility, memory reclaim, pinch, precise-scroll, ISO keyboard, USB exact-bus, minimum guest size, App Nap, audio pacing and threading, main-loop QoS, notch, Command-chord, touch-scroll, Korean Caps Lock, pointer modifier, multi-display, guest-layout, host-shortcuts, and release-key patches"
 patch -d "$source_dir" -p1 -f -i "$texture_patch"
+verify_file_sha "qemu-venus-alignment" "$qemu_venus_alignment_patch" "$qemu_venus_alignment_patch_sha256"
+patch -d "$source_dir" -p1 -f -i "$qemu_venus_alignment_patch"
 patch -d "$source_dir" -p1 -f -i "$gpu_fix_patch"
 patch -d "$source_dir" -p1 -f -i "$identity_patch"
 patch -d "$source_dir" -p1 -f -i "$display_patch"
@@ -751,6 +757,8 @@ verify_file_sha "Context 0 upload flush patch" "$virgl_upload_flush_patch" "$vir
 patch -d "$virgl_source" -p1 -f -i "$virgl_upload_flush_patch"
 verify_file_sha "Core profile capability bit patch" "$virgl_core_profile_bit_patch" "$virgl_core_profile_bit_patch_sha256"
 patch -d "$virgl_source" -p1 -f -i "$virgl_core_profile_bit_patch"
+verify_file_sha "virgl-venus-metal" "$virgl_venus_metal_patch" "$virgl_venus_metal_patch_sha256"
+patch -d "$virgl_source" -p1 -f -i "$virgl_venus_metal_patch"
 virgl_build="$virgl_source/build"
 meson="$tool_root/$meson_root/meson.py"
 # Optimize the graphics command path while retaining assertions and diagnostics.
@@ -764,7 +772,7 @@ env MACOSX_DEPLOYMENT_TARGET="$macos_deployment_target" \
   LDFLAGS="-mmacosx-version-min=$macos_deployment_target -Wl,-headerpad_max_install_names" \
   python3 "$meson" setup "$virgl_build" "$virgl_source" \
     --prefix="$virgl_root" --libdir=lib --buildtype=debugoptimized -Db_ndebug=false --wrap-mode=nodownload \
-    -Ddrm-renderers=[] -Dvenus=true -Dtests=false -Dvideo=false -Dtracing=none
+    -Ddrm-renderers=[] -Dvenus=true -Drender-server-worker=thread -Dtests=false -Dvideo=false -Dtracing=none
 "$ninja" ${ninja_jobs[@]+"${ninja_jobs[@]}"} -C "$virgl_build"
 # These test the actual shader generator and blend-state transitions, without a VM.
 env DYLD_LIBRARY_PATH="$private_libraries" \

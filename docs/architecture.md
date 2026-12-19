@@ -424,3 +424,9 @@ strip beside the housing included, and the guest describes the housing to
 Omarchy's bar through Omarchy's own `display-cutouts.json`, so the bar sits
 beside the camera and windows start below it. See
 [camera notch](camera-notch.md).
+
+## Experimental Venus graphics
+
+Local builds can expose Vulkan alongside the VirGL OpenGL path. QEMU advertises the host page size and a 2 GiB host-visible address window. Venus buffers must respect the Mac's page size even on Linux guests with 4 KiB pages. QEMU maps them as individual subregions so HVF sees the correct backing memory.
+
+The renderer exchanges framed messages over Unix stream sockets. Its worker runs in the QEMU process to share Metal heaps. This experimental mode increases the amount of host code handling guest graphics commands in process. MoltenVK renders on Metal. The native Cocoa OpenGL path cannot import these heaps as Linux DMA-BUFs, so Venus presents through shared memory with an extra copy.

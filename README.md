@@ -42,7 +42,7 @@ The first launch downloads the Omarchy image (about 3 GB). You need an Apple Sil
 **Limitations:**
 
 - Video decoding uses the CPU, so multiple high-resolution playback can stutter.
-- Vulkan is not available.
+- Vulkan acceleration is experimental and requires a [local Venus build](macos/README.md#experimental-vulkan).
 - Nested virtualization is opt-in for now.
 
 ## Manual
