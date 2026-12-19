@@ -272,6 +272,8 @@ composition are not supported.
 
 ## Experimental Vulkan
 
+The optional [MoltenVK source submodule](../third_party/MoltenVK) pins KhronosGroup/MoltenVK v1.4.2 for driver development. Run `git submodule update --init -- third_party/MoltenVK` from the repository root to check it out. The app still packages the Homebrew driver when Venus is enabled.
+
 Install `vulkan-loader` and `molten-vk` with Homebrew. Run `OMARCHY_VENUS_PREFIX="$(brew --prefix)" make app` to include the loader, Metal driver and licenses in a local development build. Standard builds omit these files. Set `OMARCHY_QEMU_GPU_VENUS=0` before launching the app to disable Venus.
 
 Use a guest with `VIRTIO_GPU_F_BLOB_ALIGNMENT` support and a matching Mesa Venus driver. Tested with Linux 7.3.6 and Mesa 26.3.2. Verify the GPU name and both window systems with `vulkaninfo --summary`, `vkcube --wsi wayland --c 120` and `vkcube --wsi xcb --c 120`.
