@@ -14,6 +14,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  geometry:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Compare native geometry and compute on Lavapipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers glslang-tools spirv-tools
+          make geometry-check-files
+          make -C .build/geometry/check -j2 check TARGET='$(REFERENCE)'
+
   checks:
     name: ${{ matrix.target == 'test' && 'Tests' || 'Build' }} (${{ matrix.os }})
     strategy:

@@ -274,6 +274,14 @@ composition are not supported.
 
 The optional [MoltenVK source submodule](../third_party/MoltenVK) pins KhronosGroup/MoltenVK v1.4.2 for driver development. Run `git submodule update --init -- third_party/MoltenVK` from the repository root to check it out. The app still packages the Homebrew driver when Venus is enabled.
 
+### Geometry shader experiment
+
+The [geometry probe](geometry) converts position-only SPIR-V geometry shaders to Vulkan compute using the SPIRV-Cross revision pinned by MoltenVK. Each invocation reads one point or triangle from a position buffer and emits a triangle list. Unused slots become degenerate triangles. The probe compares an offscreen render against native geometry on Lavapipe, with back-face culling enabled. CI uses Lavapipe for both paths.
+
+Run `make geometry-check-files` with the submodule initialized. Copy the contents of `.build/geometry/check` to an empty directory in a Linux guest with Make, GCC, glslangValidator, spirv-val, the Vulkan loader, Lavapipe and Venus. Run `make -j2 check` there. Verify the compute device name in the output. Set `TARGET` to the path of the Venus ICD manifest if it differs from `/usr/share/vulkan/icd.d/virtio_icd.json`.
+
+The probe supplies post-vertex positions directly. It does not intercept application draws, handle arbitrary shader interfaces or enable `geometryShader` in the app.
+
 Install `vulkan-loader` and `molten-vk` with Homebrew. Run `OMARCHY_VENUS_PREFIX="$(brew --prefix)" make app` to include the loader, Metal driver and licenses in a local development build. Standard builds omit these files. Set `OMARCHY_QEMU_GPU_VENUS=0` before launching the app to disable Venus.
 
 Use a guest with `VIRTIO_GPU_F_BLOB_ALIGNMENT` support and a matching Mesa Venus driver. Tested with Linux 7.3.6 and Mesa 26.3.2. Verify the GPU name and both window systems with `vulkaninfo --summary`, `vkcube --wsi wayland --c 120` and `vkcube --wsi xcb --c 120`.

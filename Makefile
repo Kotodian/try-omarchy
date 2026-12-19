@@ -355,3 +355,7 @@ clean-all:
 
 clean-guest: clean
 	@echo 'make clean-guest is now an alias for make clean.'
+
+.PHONY: geometry-check-files
+geometry-check-files:
+	bash macos/geometry/prepare.sh
