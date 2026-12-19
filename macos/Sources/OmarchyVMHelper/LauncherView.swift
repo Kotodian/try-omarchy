@@ -702,16 +702,16 @@ private struct NetworkSection: View {
             SettingRow(
                 icon: SettingIcon("arrow.left.arrow.right", .indigo),
                 title: "Port Forwarding",
-                detail: state.networkIsBridged
-                    ? ["Inactive in bridged mode. Your saved rules are kept."]
+                detail: state.portForwardingInactive
+                    ? ["Only available in NAT mode. Your saved rules are kept."]
                     : state.portForwarding.compactDetailLines ?? [state.portForwarding.detail]
             ) {
-                if !state.networkIsBridged, state.portCount > 0 {
+                if !state.portForwardingInactive, state.portCount > 0 {
                     Text(state.portCount == 1 ? "1 Port" : "\(state.portCount) Ports")
                         .foregroundStyle(.secondary)
                 }
                 Button("Configure…", action: actions.configurePortForwarding)
-                    .disabled(state.networkIsBridged)
+                    .disabled(state.portForwardingInactive)
             }
         } footer: {
             SectionNote("Changes apply the next time Omarchy starts.")

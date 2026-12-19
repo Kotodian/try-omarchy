@@ -4,6 +4,29 @@ import Testing
 
 @Suite("Networking policy")
 struct NetworkingTests {
+    @Test("Private networks persist and do not inherit bridge or forwarding options")
+    func privateSubnet() throws {
+        let name = "subnet-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = VMNetworkPreferenceStore(defaults: defaults)
+        for cidr in ["10.77.1.0/24", "10.77.2.0/24", "172.16.0.0/24", "192.168.255.0/24"] {
+            let value = VMNetworkPreferences(mode: .subnet, bridgedSSH: true, subnet: cidr)
+            try store.save(value)
+            #expect(store.load() == value)
+            let env = VMNetworkPolicy.environment(base: [PortForwardPolicy.environmentKey: "tcp:2222:22",
+                VMNetworkPolicy.interfaceKey: "en0"], preferences: store.load())
+            #expect(VMNetworkPolicy.usesHelper(env))
+            #expect(env[VMNetworkPolicy.subnetKey] == cidr)
+            #expect(env[VMNetworkPolicy.sshKey] == "0")
+            #expect(env[VMNetworkPolicy.interfaceKey] == nil)
+            #expect(env[PortForwardPolicy.environmentKey] == nil)
+        }
+        for invalid in ["", "8.8.8.0/24", "172.32.0.0/24", "10.1.2.3/24", "10.0.0.0/16", "10.0.256.0/24"] {
+            #expect(throws: (any Error).self) { try store.save(VMNetworkPreferences(mode: .subnet, subnet: invalid)) }
+        }
+    }
+
     @Test("An unavailable adapter offers specific recovery even with a generic bridge error", arguments: [
         "[qemu-gpu] The selected bridge interface is unavailable. Choose another interface or NAT.",
         "The selected bridge interface is unavailable.\n[qemu-gpu] Bridged networking could not start."

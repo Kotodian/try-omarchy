@@ -287,10 +287,10 @@ qemu_netdev=$QEMU_PORT_FORWARDING_NETDEV
 port_forwarding_summary=$QEMU_PORT_FORWARDING_SUMMARY
 if ((QEMU_PORT_FORWARDING_ENABLES_SSH)); then
   host_options+=" tryomarchy.ssh_access=1"
-elif [[ $QEMU_NETWORK_MODE == bridged && ${QEMU_NETWORK_SSH:-0} == 1 ]]; then
+elif [[ $QEMU_NETWORK_MODE != nat && ${QEMU_NETWORK_SSH:-0} == 1 ]]; then
   host_options+=" tryomarchy.ssh_access=1 tryomarchy.ssh_from=any"
 fi
-[[ $QEMU_NETWORK_MODE == nat ]] || port_forwarding_summary='inactive in bridged mode'
+[[ $QEMU_NETWORK_MODE == nat ]] || port_forwarding_summary="inactive in $QEMU_NETWORK_MODE mode"
 
 keyboard=$("$native_bridge" --host-keyboard-geometry) || fail "cannot detect the Mac keyboard geometry"
 case $keyboard in ansi | iso | jis) host_options+=" tryomarchy.keyboard=$keyboard" ;; *) fail "invalid keyboard geometry" ;; esac
@@ -795,7 +795,7 @@ console_log="$vm_dir/console.log"
 ((dry_run)) || [[ ! -f $console_log ]] || mv -f "$console_log" "$console_log.1"
 
 network_mac=$(qemu_network_mac) || fail "cannot prepare the VM network identity"
-if [[ $QEMU_NETWORK_MODE == bridged ]]; then
+if [[ $QEMU_NETWORK_MODE != nat ]]; then
   if ((dry_run)); then
     qemu_netdev='stream,id=omarchy-net,server=off,addr.type=unix,addr.path=/private/tmp/bridge-dry-run/network.sock'
   else
@@ -998,7 +998,7 @@ is_running() {
 
 # Bash 3.2 has no `wait -n`; poll QEMU, the bridges and the network session.
 while is_running "$qemu_pid"; do
-  if [[ $QEMU_NETWORK_MODE == bridged ]]; then
+  if [[ $QEMU_NETWORK_MODE != nat ]]; then
     if [[ -f $QEMU_NETWORK_DIRECTORY/failed ]]; then
       cat "$QEMU_NETWORK_DIRECTORY/log" >&2
       fail "the network helper stopped while Omarchy was running"

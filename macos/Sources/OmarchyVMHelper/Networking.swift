@@ -3,7 +3,7 @@ import Darwin
 import SystemConfiguration
 
 enum VMNetworkMode: String, Codable, CaseIterable {
-    case nat, bridged
+    case nat, bridged, subnet
 }
 
 struct VMNetworkPreferences: Codable, Equatable {
@@ -11,6 +11,8 @@ struct VMNetworkPreferences: Codable, Equatable {
     var interface: String = ""
     var wifiCompatibility: Bool = false
     var bridgedSSH: Bool = false
+    var subnet: String?
+    var subnetSSH: Bool?
 }
 
 struct VMNetworkPreferenceStore {
@@ -29,6 +31,9 @@ struct VMNetworkPreferenceStore {
     }
 
     func save(_ preferences: VMNetworkPreferences) throws {
+        if preferences.mode == .subnet && !VMNetworkPolicy.validSubnet(preferences.subnet ?? "") {
+            throw HelperError.io("Enter a private IPv4 /24 network such as 10.77.1.0/24.")
+        }
         if preferences.mode == .bridged && !VMNetworkPolicy.validInterface(preferences.interface) {
             throw HelperError.io("Choose an available interface for bridged networking.")
         }
@@ -47,7 +52,8 @@ enum VMNetworkPolicy {
     static let compatibilityKey = "OMARCHY_NETWORK_WIFI_COMPATIBILITY"
     static let sshKey = "OMARCHY_NETWORK_BRIDGED_SSH"
     static let ownerKey = "OMARCHY_NETWORK_OWNER_PID"
-    static let keys = [modeKey, interfaceKey, compatibilityKey, sshKey, ownerKey]
+    static let subnetKey = "OMARCHY_NETWORK_SUBNET"
+    static let keys = [modeKey, subnetKey, interfaceKey, compatibilityKey, sshKey, ownerKey]
 
     static var supportsWiFiCompatibility: Bool {
         var value: Int32 = 0
@@ -60,6 +66,20 @@ enum VMNetworkPolicy {
         isWiFi && supported
     }
 
+    static func validSubnet(_ value: String) -> Bool {
+        guard value.hasSuffix(".0/24") else { return false }
+        let parts = value.dropLast(5).split(separator: ".", omittingEmptySubsequences: false)
+        let bytes = parts.compactMap { UInt8($0) }
+        guard bytes.count == 3, bytes.map({ String($0) }).joined(separator: ".") == String(value.dropLast(5)) else { return false }
+        return bytes[0] == 10 || (bytes[0] == 172 && (16...31).contains(bytes[1]))
+            || (bytes[0] == 192 && bytes[1] == 168)
+    }
+
+    static func usesHelper(_ environment: [String: String]) -> Bool {
+        guard let mode = environment[modeKey].flatMap(VMNetworkMode.init(rawValue:)) else { return false }
+        return mode != .nat
+    }
+
     static func validInterface(_ value: String) -> Bool {
         value.range(of: "^[A-Za-z][A-Za-z0-9]{0,31}\\z", options: .regularExpression) != nil
     }
@@ -69,6 +89,11 @@ enum VMNetworkPolicy {
         for key in keys { result.removeValue(forKey: key) }
         result[modeKey] = preferences.mode.rawValue
         result[ownerKey] = String(ProcessInfo.processInfo.processIdentifier)
+        if preferences.mode == .subnet {
+            result[subnetKey] = preferences.subnet
+            result[sshKey] = preferences.subnetSSH == true ? "1" : "0"
+            result.removeValue(forKey: PortForwardPolicy.environmentKey)
+        }
         if preferences.mode == .bridged {
             result[interfaceKey] = preferences.interface
             result[compatibilityKey] = preferences.wifiCompatibility ? "1" : "0"

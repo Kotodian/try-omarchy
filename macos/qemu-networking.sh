@@ -8,7 +8,15 @@ qemu_network_validate() {
   QEMU_NETWORK_INTERFACE=${OMARCHY_NETWORK_INTERFACE:-}
   QEMU_NETWORK_COMPATIBILITY=${OMARCHY_NETWORK_WIFI_COMPATIBILITY:-0}
   QEMU_NETWORK_SSH=${OMARCHY_NETWORK_BRIDGED_SSH:-0}
-  case "$QEMU_NETWORK_MODE" in nat|bridged) ;; *) fail 'Network mode must be NAT or Bridged.' ;; esac
+  case "$QEMU_NETWORK_MODE" in nat|bridged|subnet) ;; *) fail 'Network mode must be NAT, Bridged or Private subnet.' ;; esac
+  if [[ $QEMU_NETWORK_MODE == subnet ]]; then
+    QEMU_NETWORK_INTERFACE=${OMARCHY_NETWORK_SUBNET:-}
+    QEMU_NETWORK_COMPATIBILITY=0
+    local octet='(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
+    local private="^(10[.]$octet|172[.](1[6-9]|2[0-9]|3[01])|192[.]168)[.]$octet[.]0/24$"
+    [[ $QEMU_NETWORK_INTERFACE =~ $private ]] || fail 'Choose a private IPv4 /24 subnet.'
+    case "$QEMU_NETWORK_SSH" in 0|1) ;; *) fail 'Invalid subnet SSH option.' ;; esac
+  fi
   if [[ $QEMU_NETWORK_MODE == bridged ]]; then
     [[ $QEMU_NETWORK_INTERFACE =~ ^[A-Za-z][A-Za-z0-9]{0,31}$ ]] || fail 'Choose an available bridge interface.'
     case "$QEMU_NETWORK_COMPATIBILITY:$QEMU_NETWORK_SSH" in 0:0|0:1|1:0|1:1) ;; *) fail 'Invalid bridged networking options.' ;; esac
@@ -30,7 +38,7 @@ qemu_network_mac() {
 }
 
 qemu_network_start() {
-  [[ $QEMU_NETWORK_MODE == bridged ]] || return 0
+  [[ $QEMU_NETWORK_MODE != nat ]] || return 0
   local resources=$1
   local session=$2
   local app_pid=${OMARCHY_NETWORK_OWNER_PID:-$PPID}
@@ -43,6 +51,7 @@ qemu_network_start() {
   # Replace the command-substitution shell so the client remains a direct child
   # of this launcher, as required by the daemon's process-chain authorization.
   if ! QEMU_NETWORK_DIRECTORY=$(exec "$client" start "$QEMU_NETWORK_INTERFACE" "$app_pid" "$QEMU_NETWORK_STOP" "$QEMU_NETWORK_COMPATIBILITY" 1); then
+    [[ $QEMU_NETWORK_MODE != subnet ]] || fail 'Private subnet could not start. Check the subnet and networking helper approval.'
     fail 'Bridged networking could not start. Check networking helper approval or use Set Up / Repair Networking in the launch menu.'
   fi
   case "$QEMU_NETWORK_DIRECTORY" in /private/tmp/omarchy-network.??????) ;; *) fail 'Invalid network helper response.' ;; esac

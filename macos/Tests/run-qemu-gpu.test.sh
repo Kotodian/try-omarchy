@@ -584,6 +584,16 @@ assert_contains "$output" "mac=$mac,"
 output=$(launch)
 assert_contains "$output" "mac=$mac,"
 
+launch_env=(OMARCHY_NETWORK_MODE=subnet OMARCHY_NETWORK_SUBNET=10.77.1.0/24 OMARCHY_QEMU_GPU_PORT_FORWARDS=tcp:2222:22)
+output=$(launch)
+assert_contains "$output" "addr.path=/private/tmp/bridge-dry-run/network.sock"
+assert_contains "$output" "mac=$mac,"
+assert_not_contains "$output" "hostfwd="
+assert_not_contains "$output" "tryomarchy.ssh_access=1"
+launch_env+=(OMARCHY_NETWORK_BRIDGED_SSH=1)
+output=$(launch)
+assert_contains "$output" "tryomarchy.ssh_access=1 tryomarchy.ssh_from=any"
+
 # --- invalid inputs are refused before storage is touched ----------------------------------
 untouched="$test_root/untouched"
 for setting in OMARCHY_QEMU_GPU_CPUS=2 OMARCHY_QEMU_GPU_MEMORY_MIB=1024 OMARCHY_QEMU_GPU_MEMORY_MIB=lots \

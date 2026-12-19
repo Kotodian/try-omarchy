@@ -67,9 +67,15 @@ struct VMRunLaunchSettings {
         var notice: VMRunNotice?
         if stored.settingData(forKey: VMNetworkPreferenceStore.key) != nil {
             network = VMNetworkPreferenceStore(storage: stored).load()
-            if network.mode == .bridged {
+            if network.mode != .nat {
+                if network.mode == .subnet, !VMNetworkPolicy.validSubnet(network.subnet ?? "") {
+                    return .failure(VMRunError(code: .bridgedNetworkUnavailable, message: "Invalid private /24 subnet."))
+                }
                 availability = bridgedNetwork()
                 if case .unavailable(let reason) = availability {
+                    if network.mode == .subnet {
+                        return .failure(VMRunError(code: .bridgedNetworkUnavailable, message: reason))
+                    }
                     fputs("[network] \(reason) Omarchy starts with shared networking.\n", stderr)
                     notice = VMRunNotice(code: .bridgedNetworkUnavailable,
                                          message: "\(reason) Omarchy starts with shared networking.")

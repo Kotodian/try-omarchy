@@ -30,6 +30,14 @@ Host omarchy
 
 A new VM has a new host key. If SSH warns that the key changed, run `ssh-keygen -R '[127.0.0.1]:2222'`.
 
+## Private subnet
+
+In **Networking**, choose **Private subnet (vmnet)**. Enter a private IPv4 network ending in `.0/24`. Pick a different unused network on each Mac, for example `10.77.1.0/24` and `10.77.2.0/24`. If you copy a VM with its settings, change the subnet before starting the copy. Avoid networks used by your LAN, containers or VPN.
+
+Approve the networking helper in System Settings and restart the VM. The Mac uses the first address, such as `10.77.1.1`. In Omarchy run `ip -4 route get 1.1.1.1` and look for the address after `src`. DHCP can change it. Update any guest services that still use the old NAT gateway.
+
+Port forwards are inactive. Enable SSH separately if needed. This opens port 22 to every source that can reach the VM. For Tailscale, advertise the chosen subnet on its Mac, approve the route in the tailnet and restrict access to the intended devices and ports. Try Omarchy leaves route publication and access control to you.
+
 ## Bridged networking
 
 By default, Omarchy shares the Mac's connection (NAT). **Bridged** gives Omarchy its own address on your network instead.

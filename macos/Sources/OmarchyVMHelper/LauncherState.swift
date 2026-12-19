@@ -85,7 +85,7 @@ final class LauncherState {
     var usbDevice = StartMenuPresentation.usbDevice(state: .disabled)
     var usbDeviceState = USBDeviceMenuState.disabled
 
-    var networkIsBridged = false
+    var portForwardingInactive = false
     var networkDetail = "Shared (NAT) · Uses your Mac’s connection"
     var networkWarning: String?
     var portForwarding = StartMenuPresentation.portForwarding(mappings: [])
@@ -253,6 +253,9 @@ final class LauncherState {
         bridgeAvailable: Bool,
         serviceEnabled: Bool
     ) -> (detail: String, warning: String?) {
+        if network.mode == .subnet {
+            return ("Private subnet · " + (network.subnet ?? "Choose a /24"), serviceEnabled ? nil : "Networking helper setup required")
+        }
         guard network.mode == .bridged else {
             return ("Shared (NAT) · Uses your Mac’s connection", nil)
         }

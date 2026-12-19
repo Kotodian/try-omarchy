@@ -228,6 +228,8 @@ host credential as `omarchy.shared_folder_name=<base64url>`.
 The personal share uses `cache=readahead`, which omits 9p writeback caching.
 See [shared-folder safety](shared-folder-safety.md).
 
+Private subnet mode uses the networking helper with vmnet shared networking. Each VM stores a private IPv4 /24 in its settings. The Mac takes .1 and vmnet provides DHCP. The launcher disables port forwarding and physical link monitoring in this mode. The daemon accepts a validated private network in place of a bridge adapter and refuses Wi-Fi compatibility changes for subnets. The supervisor derives the gateway from the network. The app never publishes routes to other devices.
+
 Optional port mappings are stored as a versioned launcher setting, validated
 again at every Swift-to-shell boundary, and translated into QEMU user-network
 `hostfwd` rules. The host side is always bound explicitly to `127.0.0.1`; the
@@ -240,7 +242,7 @@ parser accepts the complete mapping list, any TCP rule targeting guest port 22
 also adds the fixed `tryomarchy.ssh_access=1` host setting. UDP port 22 and
 other guest ports do not. `try-omarchy-ssh-access.service` starts the vendor
 `sshd.service` for that boot and allows port 22 through Omarchy's ufw
-firewall from the NAT gateway (`10.0.2.2`), or from anywhere in bridged mode.
+firewall from the NAT gateway (`10.0.2.2`), or from anywhere when SSH is explicitly enabled for a bridge or private subnet.
 On boots without the setting it removes that rule. `sshd` is never enabled
 persistently.
 
@@ -305,7 +307,7 @@ Normal launches keep one VM under
 | `shell/guest-status.json` | The guest's last status report |
 | `shell-factory/<sha256>.img` | The decompressed factory disk, kept once per factory |
 | `shell-factory/<sha256>.img.zst` | A release app's downloaded factory image (`.download` while incomplete), removed once the VM has started |
-| `network-identities/` | The bridged-mode MAC address |
+| `network-identities/` | The MAC address for bridged and private subnet modes |
 
 Development builds carry the compressed factory in `Resources/guest/`.
 Release builds carry `Resources/guest/download.json` instead: the compressed

@@ -12,6 +12,16 @@ qemu_network_validate
 for invalid in unknown NAT ''; do
   if (OMARCHY_NETWORK_MODE="${invalid:-bad}"; qemu_network_validate) 2>/dev/null; then fail 'invalid mode accepted'; fi
 done
+(
+  OMARCHY_NETWORK_MODE=subnet OMARCHY_NETWORK_WIFI_COMPATIBILITY=1
+  for OMARCHY_NETWORK_SUBNET in 10.77.1.0/24 10.77.2.0/24 172.16.255.0/24 192.168.0.0/24; do
+    qemu_network_validate
+    [[ $QEMU_NETWORK_INTERFACE == "$OMARCHY_NETWORK_SUBNET" && $QEMU_NETWORK_COMPATIBILITY == 0 ]]
+  done
+  for OMARCHY_NETWORK_SUBNET in '' 10.77.2.1/24 10.77.2.0/16 192.168.256.0/24 172.32.0.0/24 8.8.8.0/24 en0; do
+    if (qemu_network_validate) 2>/dev/null; then fail 'invalid subnet accepted'; fi
+  done
+)
 OMARCHY_NETWORK_MODE=bridged OMARCHY_NETWORK_INTERFACE=en0
 qemu_network_validate
 QEMU_SELECTED_STORAGE_MODE=ephemeral QEMU_NETWORK_STATE_ROOT=$test_root
@@ -51,7 +61,9 @@ cat >"$test_root/client-parent.c" <<'C'
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
-int main(void) {
+#include <string.h>
+int main(int argc, char **argv) {
+    if (argc != 7 || strcmp(argv[2], getenv("EXPECTED_TARGET")) || strcmp(argv[5], "0")) return 1;
     if (getppid() != atoi(getenv("EXPECTED_LAUNCHER_PID"))) {
         fputs("Networking client is not a direct child of the launcher\n", stderr);
         return 1;
@@ -68,7 +80,12 @@ NETWORK_STAGE="$network_stage" /bin/bash -eu -o pipefail -c '
   source "$1/qemu-networking.sh"
   fail() { echo "$*" >&2; exit 1; }
   export EXPECTED_LAUNCHER_PID=$$
+  export EXPECTED_TARGET=en0
   OMARCHY_NETWORK_MODE=bridged OMARCHY_NETWORK_INTERFACE=en0
+  qemu_network_validate
+  qemu_network_start "$2/resources" "$2/session"
+  export EXPECTED_TARGET=10.77.2.0/24
+  OMARCHY_NETWORK_MODE=subnet OMARCHY_NETWORK_SUBNET=$EXPECTED_TARGET OMARCHY_NETWORK_WIFI_COMPATIBILITY=1
   qemu_network_validate
   qemu_network_start "$2/resources" "$2/session"
   [[ $QEMU_NETWORK_DIRECTORY == "$NETWORK_STAGE" ]]

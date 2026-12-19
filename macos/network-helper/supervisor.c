@@ -14,6 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <vmnet/vmnet.h>
+#include "subnet.h"
 
 static volatile sig_atomic_t stopping;
 static const char *compatibility_key = "net.link.bridge.use_dhcp_xid";
@@ -63,6 +64,9 @@ int main(int argc, char **argv) {
     if (argc != 8 || strcmp(argv[1], "run") || geteuid() != 0) return 64;
     const char *stage = argv[2], *interface = argv[3], *stop_path = argv[6];
     bool compatibility = !strcmp(argv[7], "1");
+    char gateway[INET_ADDRSTRLEN];
+    bool subnet = subnet_gateway(interface, gateway);
+    if ((subnet && compatibility) || (!subnet && strchr(interface, '/'))) return 64;
     if (!compatibility && strcmp(argv[7], "0")) return 64;
     if (strncmp(stage, "/private/tmp/omarchy-network.", 29) || strchr(stage + 29, '/')) return 64;
     int directory = open(stage, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
@@ -82,7 +86,7 @@ int main(int argc, char **argv) {
     char helper[PATH_MAX], socket_path[PATH_MAX], interface_argument[128];
     if (snprintf(helper, sizeof(helper), "%s/socket_vmnet", stage) >= (int)sizeof(helper) ||
         snprintf(socket_path, sizeof(socket_path), "%s/network.sock", stage) >= (int)sizeof(socket_path) ||
-        snprintf(interface_argument, sizeof(interface_argument), "--vmnet-interface=%s", interface) >= (int)sizeof(interface_argument)) goto finish;
+        snprintf(interface_argument, sizeof(interface_argument), subnet ? "--vmnet-gateway=%s" : "--vmnet-interface=%s", subnet ? gateway : interface) >= (int)sizeof(interface_argument)) goto finish;
     lock = open("/private/var/run/try-omarchy-network.lock", O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
     if (lock < 0 || fstat(lock, &statbuf) || !S_ISREG(statbuf.st_mode) || statbuf.st_uid != 0 ||
         statbuf.st_nlink != 1 || (statbuf.st_mode & 077) || flock(lock, LOCK_EX | LOCK_NB)) {
@@ -115,7 +119,7 @@ int main(int argc, char **argv) {
     if (child < 0) goto finish;
     if (child == 0) {
         close(lock); close(directory);
-        execl(helper, helper, "--vmnet-mode=bridged", interface_argument, socket_path, (char *)NULL);
+        execl(helper, helper, subnet ? "--vmnet-mode=shared" : "--vmnet-mode=bridged", interface_argument, socket_path, (char *)NULL);
         _exit(127);
     }
     bool ready = false;

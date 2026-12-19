@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <xpc/xpc.h>
 #include "network-build.h"
+#include "subnet.h"
 #include "payload-check.h"
 
 static pid_t session_pid = -1;
@@ -74,8 +75,11 @@ static const char *start(xpc_connection_t peer, xpc_object_t request, char stage
     const char *version = xpc_dictionary_get_string(request, "version");
     int64_t owner = xpc_dictionary_get_int64(request, "owner");
     struct proc_bsdinfo client_info, owner_info;
+    char gateway[INET_ADDRSTRLEN];
+    bool subnet = interface && strlen(interface) <= 18 && subnet_gateway(interface, gateway);
     if (!version || strcmp(version, "1") || !interface || !app || !stop || !compat ||
-        strlen(interface)>32 || !*interface || strspn(interface,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")!=strlen(interface) ||
+        (subnet ? strcmp(compat, "0") != 0 :
+         (strlen(interface)>32 || !*interface || strspn(interface,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")!=strlen(interface))) ||
         (strcmp(compat,"0") && strcmp(compat,"1")) || owner<=1 || owner>INT_MAX) return "Invalid networking request.";
     char *end; long app_pid=strtol(app,&end,10);
     if (!*app || *end || app_pid<=1 || app_pid>INT_MAX || !valid_app((pid_t)app_pid,uid)) return "The requesting application is not authorized.";

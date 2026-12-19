@@ -591,6 +591,26 @@ struct VMRunLaunchSettingsTests {
         #expect(error.code == .bridgedNetworkUnavailable)
     }
 
+    @Test func storedSubnetNeedsTheHelperButNoPhysicalAdapter() throws {
+        let fixture = try LauncherSettingsFixture()
+        try fixture.markWorkspace()
+        let store = VMNetworkPreferenceStore(storage: fixture.vmSettings(legacy: false))
+        let config = VMRunConfiguration(productName: "Omarchy Installer", storageRoot: fixture.root.path)
+        for subnet in ["10.77.1.0/24", "10.77.2.0/24"] {
+            try store.save(VMNetworkPreferences(mode: .subnet, subnet: subnet, subnetSSH: true))
+            let settings = try resolve(config, bridgedNetwork: .available, bridgeInterfaces: []).get()
+            #expect(settings.environment[VMNetworkPolicy.modeKey] == "subnet")
+            #expect(settings.environment[VMNetworkPolicy.subnetKey] == subnet)
+            #expect(settings.environment[VMNetworkPolicy.sshKey] == "1")
+            #expect(settings.portForwardMappings.isEmpty)
+        }
+        guard case .failure(let error) = resolve(config, bridgedNetwork: .unavailable("Setup required")) else {
+            Issue.record("Private subnet silently fell back to NAT")
+            return
+        }
+        #expect(error.message == "Setup required")
+    }
+
     @Test func aStoredBridgedChoiceStartsSharedAndSaysSo() throws {
         let fixture = try LauncherSettingsFixture()
         try fixture.markWorkspace()

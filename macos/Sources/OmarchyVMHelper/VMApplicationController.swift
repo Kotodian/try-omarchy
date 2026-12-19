@@ -459,7 +459,7 @@ final class VMApplicationController: NSObject, NSApplicationDelegate {
                 self?.runContext() ?? VMRunSession.LaunchContext(environment: [:], stateRoot: nil,
                     storageUnavailableReason: "The VM controller is unavailable.", mayCreateFactoryRoot: false)
             }, beforeLaunch: { [weak self] context in
-                if context.environment[VMNetworkPolicy.modeKey] == VMNetworkMode.bridged.rawValue {
+                if VMNetworkPolicy.usesHelper(context.environment) {
                     try NetworkService.prepare()
                     try NetworkService.verifyConnection()
                 }

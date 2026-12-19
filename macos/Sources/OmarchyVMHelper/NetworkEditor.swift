@@ -4,6 +4,8 @@ import AppKit
 final class NetworkEditor: NSObject {
     private let alert = NSAlert()
     private let mode = NSPopUpButton()
+    private let subnet = NSTextField()
+    private let subnetSSH = NSButton(checkboxWithTitle: "Allow SSH from any reachable network", target: nil, action: nil)
     private let interface = NSPopUpButton()
     private let explanation = NSTextField(wrappingLabelWithString: "")
     private let ssh = NSButton(checkboxWithTitle: "Allow SSH connections from the LAN", target: nil, action: nil)
@@ -44,8 +46,11 @@ final class NetworkEditor: NSObject {
         alert.informativeText = "Changes apply the next time you start Omarchy."
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
-        mode.addItems(withTitles: ["Shared connection (NAT)", "Bridged, own LAN address"])
-        mode.selectItem(at: preferences.mode == .nat ? 0 : 1)
+        mode.addItems(withTitles: ["Shared connection (NAT)", "Bridged, own LAN address", "Private subnet (vmnet)"])
+        mode.selectItem(at: VMNetworkMode.allCases.firstIndex(of: preferences.mode) ?? 0)
+        subnet.stringValue = preferences.subnet ?? "10.77.1.0/24"
+        subnet.setAccessibilityLabel("Private IPv4 subnet")
+        subnetSSH.state = preferences.subnetSSH == true ? .on : .off
         mode.target = self; mode.action = #selector(update)
         mode.setAccessibilityLabel("Network mode")
         for item in interfaces { interface.addItem(withTitle: item.title) }
@@ -82,7 +87,7 @@ final class NetworkEditor: NSObject {
         macControls.addArrangedSubview(regenerateMAC)
         macControls.spacing = 8
         loadIdentity()
-        let rows: [NSView] = [mode, interface, explanation, ssh, macAddress, macHelp, macControls, detail, serviceStatus, controls]
+        let rows: [NSView] = [mode, interface, subnet, subnetSSH, explanation, ssh, macAddress, macHelp, macControls, detail, serviceStatus, controls]
         for row in rows { stack.addArrangedSubview(row) }
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -107,7 +112,11 @@ final class NetworkEditor: NSObject {
         for view in [interface, explanation, ssh, macAddress, macHelp, macControls, serviceStatus, controls] as [NSView] {
             view.isHidden = !bridged
         }
-        controls.isHidden = !bridged || service.repair == nil
+        let custom = mode.indexOfSelectedItem == 2
+        subnet.isHidden = !custom
+        subnetSSH.isHidden = !custom
+        serviceStatus.isHidden = !bridged && !custom
+        controls.isHidden = serviceStatus.isHidden || service.repair == nil
         let valid = interfaces.indices.contains(interface.indexOfSelectedItem)
         interface.isEnabled = bridged && !serviceBusy
         let compatibilityRequired = bridged && valid && VMNetworkPolicy.requiresWiFiCompatibility(
@@ -123,6 +132,9 @@ final class NetworkEditor: NSObject {
         detail.stringValue = bridged
             ? "Bridging requires one-time helper approval in System Settings. Services listening on the guest network interface can be reached from the LAN. Saved port-forwarding rules are inactive."
             : "Omarchy uses your Mac’s network connection. No additional setup is needed. Saved port-forwarding rules apply in this mode."
+        if custom {
+            detail.stringValue = "Choose a unique private IPv4 /24 per Mac. The gateway is .1 and DHCP assigns the VM address. Requires networking helper approval. Port forwarding is inactive. Configure Tailscale routes separately."
+        }
         if bridged && !valid { detail.stringValue = "The selected adapter is unavailable. Omarchy will start offline and connect automatically when this adapter returns." }
         stack.layoutSubtreeIfNeeded()
         stack.setFrameSize(NSSize(width: 430, height: stack.fittingSize.height))
@@ -225,13 +237,15 @@ final class NetworkEditor: NSObject {
     func beginSheet(for window: NSWindow) {
         alert.beginSheetModal(for: window) { [self] response in
             if response == .alertFirstButtonReturn {
-                let bridged = mode.indexOfSelectedItem == 1
+                let selectedMode = VMNetworkMode.allCases[mode.indexOfSelectedItem]
                 let selected = interfaces.indices.contains(interface.indexOfSelectedItem)
                     ? interfaces[interface.indexOfSelectedItem] : nil
-                let value = VMNetworkPreferences(mode: bridged ? .bridged : .nat,
+                let value = VMNetworkPreferences(mode: selectedMode,
                     interface: selected?.name ?? savedPreferences.interface,
                     wifiCompatibility: selected.map { VMNetworkPolicy.requiresWiFiCompatibility(isWiFi: $0.isWiFi, supported: VMNetworkPolicy.supportsWiFiCompatibility) } ?? savedPreferences.wifiCompatibility,
-                    bridgedSSH: ssh.state == .on)
+                    bridgedSSH: ssh.state == .on,
+                    subnet: subnet.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+                    subnetSSH: subnetSSH.state == .on)
                 if let error = save(value) {
                     let problem = NSAlert()
                     problem.messageText = "Networking could not be saved"

@@ -539,9 +539,9 @@ final class StartMenuWindow: NSObject, NSWindowDelegate {
             network,
             bridgeAvailable: network.mode != .bridged
                 || VMBridgeInterfaces.available().contains { $0.name == network.interface },
-            serviceEnabled: network.mode != .bridged || networkService.isReady()
+            serviceEnabled: network.mode == .nat || networkService.isReady()
         )
-        state.networkIsBridged = network.mode == .bridged
+        state.portForwardingInactive = network.mode != .nat
         state.networkDetail = networkSummary.detail
         state.networkWarning = networkSummary.warning
     }

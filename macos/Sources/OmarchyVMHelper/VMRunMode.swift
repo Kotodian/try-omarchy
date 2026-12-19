@@ -98,7 +98,7 @@ final class VMRunModeController: NSObject, NSApplicationDelegate {
         )
         session.start(arguments: [], context: { context }, beforeLaunch: { context in
             if networkLayout.registration == .thisApp,
-               context.environment[VMNetworkPolicy.modeKey] == VMNetworkMode.bridged.rawValue {
+               VMNetworkPolicy.usesHelper(context.environment) {
                 try NetworkService.prepare()
                 try NetworkService.verifyConnection()
             }
