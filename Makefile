@@ -76,7 +76,7 @@ doctor:
 	@docker info >/dev/null 2>&1 || { echo 'error: Docker is installed but not running' >&2; exit 1; }
 	@printf 'Toolchain ready: %s (%s)\n' "$$(sw_vers -productVersion)" "$$(uname -m)"
 
-test:
+test: test-video-decoder
 	@[[ "$(TEST_JOBS)" =~ ^[1-9][0-9]*$$ ]] || { echo 'error: TEST_JOBS must be a positive integer' >&2; exit 1; }
 	@$(MAKE) --no-print-directory -j$(TEST_JOBS) test-all
 
@@ -366,3 +366,12 @@ kosmickrisp:
 
 kosmickrisp-sources:
 	bash macos/build-kosmickrisp.sh --prepare-only
+
+.PHONY: video-decoder
+video-decoder:
+	@mkdir -p .build/video
+	clang -O2 -fobjc-arc -Wno-deprecated-declarations -framework AVFoundation -framework VideoToolbox -framework CoreVideo -framework CoreMedia -framework CoreGraphics -framework Foundation macos/video/decode.m -o .build/video/omarchy-video
+
+.PHONY: test-video-decoder
+test-video-decoder: video-decoder
+	bash macos/Tests/video-decoder.test.sh

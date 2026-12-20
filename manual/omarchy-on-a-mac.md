@@ -51,4 +51,6 @@ Noctalia manages the wallpaper in this session. Choose one in its settings or ru
 
 The [optional GAMUT profile](../guest/package/README.md#optional-gamut-profile) adds a Waybar top bar, a Material Shell dock and GAMUT's default wallpaper. Noctalia still provides the launcher and control center. Press Command+Shift+Comma for GAMUT settings or Command+H for the Hub. Change the wallpaper in GAMUT settings.
 
+With the optional [VideoToolbox bridge](../guest/package/README.md#video-wallpapers), GAMUT copies a selected MP4 through the Mac shared folder. The Mac decodes it once and sends the frames back. GAMUT keeps one local cache in `~/.cache/material-shell/video.nv12` and plays from it on subsequent logins. Playback starts with GStreamer while the cache is being prepared. Unsupported clips keep using GStreamer. On Niri, playback pauses after 10 seconds of inactivity or while a window has focus outside the overview. This affects only GAMUT video wallpapers.
+
 Key repeat starts after half a second. Adjust the keyboard repeat delay in GAMUT settings if you prefer a different pace.

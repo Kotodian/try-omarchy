@@ -45,6 +45,33 @@ class NiriSession(unittest.TestCase):
         settings = (profile / "material-shell/settings.ini").read_text()
         self.assertIn("[system]\nkbd_repeat_delay=500", settings)
 
+    def test_wallpaper_cache_matches_input(self):
+        import hashlib
+        import runpy
+        from types import SimpleNamespace
+
+        script = FILES / "usr/share/try-omarchy/gamut/video-cache.py"
+        build = runpy.run_path(str(script))["build"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "video.mp4"
+            payload = bytes(4) + b"ftyp" + bytes(64)
+            source.write_bytes(payload)
+            reply = root / ".try-video.reply"
+            cache = root / "cache"
+            build.__globals__.update(share=root, cache=cache, reply=reply)
+            frames = bytes(8000) + hashlib.sha256(payload).digest() + bytes(256)
+            def deliver(_):
+                self.assertEqual((root / ".try-video.request").read_bytes(), payload)
+                reply.write_bytes(frames)
+            with mock.patch.object(Path, "is_mount", return_value=True), \
+                 mock.patch("shutil.disk_usage", return_value=SimpleNamespace(free=5 << 30)), \
+                 mock.patch("time.sleep", side_effect=deliver):
+                build(source)
+                self.assertEqual((cache / "video.nv12").read_bytes(), frames)
+                self.assertFalse(reply.exists())
+                self.assertFalse((cache / "video.pending").exists())
+
     def test_software_menu(self):
         software = load(FILES / "usr/bin/try-omarchy-software", "software")
         with tempfile.TemporaryDirectory() as folder:

@@ -237,6 +237,7 @@ def context(component: str, root: Path | None = None) -> dict[str, str]:
             "OMARCHY_CODESIGN_IDENTITY",
             "OMARCHY_VENUS_PREFIX",
             "OMARCHY_KOSMICKRISP_PREFIX",
+            "OMARCHY_VIDEO_WALLPAPER",
             "SDKROOT",
             "SWIFTFLAGS",
         },

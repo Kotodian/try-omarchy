@@ -986,12 +986,17 @@ bridge_names=(audio)
 for bridge in clipboard authentication camera battery timezone stay-awake; do
   bridge_enabled "$bridge" && bridge_names+=("$bridge")
 done
+video_decoder="$resources_dir/../MacOS/omarchy-video"
+if [[ -n $shared_folder && -x $video_decoder && -f $resources_dir/video-wallpaper-enabled ]]; then
+  bridge_names+=(wallpaper-video)
+fi
 bridge_names+=(guest-status)
 [[ -z $fido_device ]] || bridge_names+=(fido)
 bridge_restarts=()
 for _ in "${bridge_names[@]}"; do bridge_restarts+=(0); done
 start_bridge() { # index
   case ${bridge_names[$1]} in
+    wallpaper-video) "$video_decoder" "$shared_folder" 9>&- & ;;
     audio) "$native_bridge" --bridge-native-audio "$qemu_pid" "$audio_socket" "$audio_routes" 9>&- & ;;
     clipboard) "$native_bridge" --bridge-native-clipboard "$qemu_pid" "$clipboard_socket" 9>&- & ;;
     authentication) "$native_bridge" --bridge-native-authentication "$qemu_pid" "$authentication_socket" 9>&- & ;;

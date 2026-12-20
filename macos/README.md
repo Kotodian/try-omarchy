@@ -293,3 +293,7 @@ The probe supplies post-vertex positions directly. It does not intercept applica
 Install `vulkan-loader` and `molten-vk` with Homebrew. Run `OMARCHY_VENUS_PREFIX="$(brew --prefix)" make app` to include the loader, Metal driver and licenses in a local development build. Standard builds omit these files. Set `OMARCHY_QEMU_GPU_VENUS=0` before launching the app to disable Venus.
 
 Use a guest with `VIRTIO_GPU_F_BLOB_ALIGNMENT` support and a matching Mesa Venus driver. Tested with Linux 7.3.6 and Mesa 26.3.2. Verify the GPU name and both window systems with `vulkaninfo --summary`, `vkcube --wsi wayland --c 120` and `vkcube --wsi xcb --c 120`.
+
+### Hardware decoding for GAMUT wallpapers
+
+Add `OMARCHY_VIDEO_WALLPAPER=1` to the existing `make app` build environment and install the [optional GAMUT client](../guest/package/README.md#video-wallpapers). The helper runs only with a shared folder. See the [cache protocol](../docs/architecture.md#video-wallpaper-cache) for limits and reserved names. Run `make test-video-decoder` for input rejection tests. To check hardware decoding on Apple Silicon, run `.build/video/omarchy-video < input.mp4 > frames.nv12` and check for `hardware=1` on stderr.

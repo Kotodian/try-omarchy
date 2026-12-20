@@ -1,1 +1,2 @@
 *.patch whitespace=-blank-at-eol
+guest/package/try-omarchy/files/usr/share/try-omarchy/gamut/video.patch whitespace=-blank-at-eol,-space-before-tab

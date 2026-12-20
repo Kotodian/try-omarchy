@@ -256,3 +256,19 @@ Use a fresh Niri-glass account with the [GAMUT build and runtime dependencies](h
 ```
 
 Sign out and back in to start the [GAMUT desktop](../../manual/omarchy-on-a-mac.md#gamut).
+
+### Video wallpapers
+
+Use an app built with `OMARCHY_VIDEO_WALLPAPER=1` and enable the Mac shared folder. The optional GAMUT client uses the shared folder at `/mnt/mac`. Apply the patch once to the pinned GAMUT checkout above as the desktop user.
+
+```sh
+profile=/usr/share/try-omarchy/gamut
+cd "$HOME/.local/src/GAMUT"
+patch -p1 < "$profile/video.patch"
+make -j4
+install -Dm644 "$profile/video-cache.py" "$HOME/.local/share/gamut/video-cache.py"
+install -m755 gamut "$HOME/.local/bin/gamut.next"
+mv "$HOME/.local/bin/gamut.next" "$HOME/.local/bin/gamut"
+```
+
+Sign out and back in. The first selection can take several seconds to populate the cache. Remove the local `video-cache.py` and restart GAMUT to disable the client. The cached file can be deleted while GAMUT is stopped.

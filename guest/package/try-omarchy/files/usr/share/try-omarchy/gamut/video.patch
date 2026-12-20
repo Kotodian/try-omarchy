@@ -1,0 +1,374 @@
+--- a/src/we_video.c
++++ b/src/we_video.c
+@@ -48,7 +48,81 @@
+  * 三缓冲无阻塞交换：write_idx 归 GStreamer 解码线程独占，read_idx 归 GL 渲染
+  * 线程独占，ready_idx 保存最新帧；锁内仅交换下标，杜绝 4K 拷贝互锁掉帧。
+  */
++struct vt_header {
++    uint32_t magic, width, height, count;
++    uint64_t duration, pts[900];
++};
++
++struct vt_loop {
++    GMappedFile *file;
++    const struct vt_header *header;
++    uint32_t order[900];
++    gint64 start;
++    gint64 poll;
++    unsigned attempts;
++    uint8_t hash[32];
++};
++
++static gboolean vt_load(struct vt_loop *loop)
++{
++    g_autofree char *path = g_build_filename(g_get_home_dir(), ".cache/material-shell/video.nv12", NULL);
++    g_autoptr(GMappedFile) file = g_mapped_file_new(path, FALSE, NULL);
++    if (!file || g_mapped_file_get_length(file) < 8192)
++        return FALSE;
++    const char *data = g_mapped_file_get_contents(file);
++    const struct vt_header *h = (const void *)data;
++    if (memcmp(data + 8000, loop->hash, 32) || h->magic != 0x3156544f ||
++        !h->count || h->count > 900 || !h->duration || h->duration > 60000000 ||
++        !h->width || !h->height || h->width > 4096 || h->height > 4096 ||
++        (h->width | h->height) & 1 ||
++        8192 + (size_t)h->width * h->height * 3 / 2 * h->count != g_mapped_file_get_length(file))
++        return FALSE;
++    for (unsigned i = 0; i < h->count; ++i) {
++        unsigned j = i;
++        while (j && h->pts[loop->order[j-1]] > h->pts[i]) {
++            loop->order[j] = loop->order[j-1];
++            --j;
++        }
++        loop->order[j] = i;
++    }
++    loop->file = g_steal_pointer(&file);
++    loop->header = h;
++    loop->start = g_get_monotonic_time();
++    g_message("VideoToolbox cache: %ux%u, %u frames", h->width, h->height, h->count);
++    return TRUE;
++}
++
++static void vt_request(struct vt_loop *loop, const char *path)
++{
++    g_autofree char *script = g_build_filename(g_get_home_dir(), ".local/share/gamut/video-cache.py", NULL);
++    if (!g_file_test(script, G_FILE_TEST_IS_REGULAR) || !g_str_has_suffix(path, ".mp4"))
++        return;
++    g_autoptr(GMappedFile) source = g_mapped_file_new(path, FALSE, NULL);
++    if (!source || g_mapped_file_get_length(source) > (128u << 20))
++        return;
++    g_autoptr(GChecksum) sum = g_checksum_new(G_CHECKSUM_SHA256);
++    g_checksum_update(sum, (const guchar *)g_mapped_file_get_contents(source), g_mapped_file_get_length(source));
++    gsize len = sizeof(loop->hash);
++    g_checksum_get_digest(sum, loop->hash, &len);
++    if (vt_load(loop))
++        return;
++    char *argv[] = {"/usr/bin/python3", script, (char *)path, NULL};
++    if (g_spawn_async(NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL))
++        loop->attempts = 180;
++}
++
++static unsigned vt_frame(struct vt_loop *loop)
++{
++    const struct vt_header *h = loop->header;
++    uint64_t t = (g_get_monotonic_time() - loop->start) % h->duration;
++    unsigned i = 0;
++    while (i+1 < h->count && h->pts[loop->order[i+1]] - h->pts[loop->order[0]] <= t)
++        ++i;
++    return loop->order[i];
++}
++
+ struct ms_we_video {
++	struct vt_loop vt;
+ 	GstElement		*pipe;
+ 	GstElement		*appsink;
+ 	guint			bus_watch;
+@@ -392,6 +466,11 @@
+ 	v->ready_idx = 1;
+ 	v->read_idx = 2;
+ 
++	vt_request(&v->vt, video_path);
++	if (v->vt.file) {
++		g_free(uri);
++		return v;
++	}
+ 	v->pipe = gst_element_factory_make("playbin3", "ms-wall-video");
+ 	if (!v->pipe)
+ 		v->pipe = gst_element_factory_make("playbin", "ms-wall-video");
+@@ -438,6 +517,8 @@
+ 		gst_object_unref(v->pipe);
+ 		v->pipe = NULL;
+ 	}
++	if (v->vt.file)
++		g_mapped_file_unref(v->vt.file);
+ 	g_mutex_clear(&v->lock);
+ 	for (i = 0; i < 3; ++i) {
+ 		free(v->slots[i].buf_y);
+@@ -455,6 +536,20 @@
+ 
+ 	if (!v)
+ 		return false;
++	if (v->vt.attempts && g_get_monotonic_time() >= v->vt.poll) {
++		v->vt.poll = g_get_monotonic_time() + 500000;
++		--v->vt.attempts;
++		if (vt_load(&v->vt)) {
++			v->vt.attempts = 0;
++			if (v->bus_watch) g_source_remove(v->bus_watch);
++			v->bus_watch = 0;
++			gst_element_set_state(v->pipe, GST_STATE_NULL);
++			gst_object_unref(v->pipe);
++			v->pipe = NULL;
++		}
++	}
++	if (v->vt.file)
++		return (UINT64_C(1) << 63 | vt_frame(&v->vt)) != last_seq;
+ 	g_mutex_lock(&v->lock);
+ 	seq = v->slots[v->ready_idx].seq;
+ 	if (v->slots[v->read_idx].seq > seq)
+@@ -726,7 +821,25 @@
+ 	if (!init_video_gl(gl))
+ 		return;
+ 
+-	upload_video_planes(v, gl);
++	if (v->vt.file) {
++		const struct vt_header *h = v->vt.header;
++		unsigned frame = vt_frame(&v->vt);
++		uint64_t seq = (UINT64_C(1) << 63) | frame;
++		if (gl->last_seq != seq) {
++			size_t pixels = (size_t)h->width * h->height;
++			uint8_t *p = (uint8_t *)h + 8192 + frame * pixels * 3 / 2;
++			struct video_slot slot = {.buf_y=p, .buf_u=p+pixels, .width=h->width,
++				.height=h->height, .fmt=VFMT_NV12, .seq=seq};
++			glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
++			glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
++			if (gl->tex_w != slot.width || gl->tex_h != slot.height || gl->tex_fmt != VFMT_NV12)
++				alloc_video_textures(gl, &slot);
++			upload_planes_pbo(gl, &slot);
++			gl->last_seq = seq;
++		}
++	} else {
++		upload_video_planes(v, gl);
++	}
+ 	glViewport(0, 0, view_w, view_h);
+ 	glDisable(GL_DEPTH_TEST);
+ 	glDisable(GL_BLEND);
+--- a/src/wall_daemon.c
++++ b/src/wall_daemon.c
+@@ -12,6 +12,10 @@
+  */
+ #include <epoxy/gl.h>
+ #include <errno.h>
++#include <fcntl.h>
++#include <gdk/wayland/gdkwayland.h>
++#include <json-glib/json-glib.h>
++#include "idle.h"
+ #include <gio/gio.h>
+ #include <gio/gunixsocketaddress.h>
+ #include <glib-unix.h>
+@@ -62,6 +66,10 @@
+ 
+ /* 动态壁纸守护进程全局状态：通过 load_gen 代际号自动丢弃过时的后台加载任务 */
+ struct wall_daemon_state {
++	bool idle, occupied, overview;
++	guint focus_watch;
++	struct wl_registry *registry;
++	struct ext_idle_notification_v1 *notification;
+ 	GtkApplication			*app;
+ 	GSocketService			*ipc_svc;
+ 	GListModel			*monitors;
+@@ -81,6 +89,118 @@
+ 	bool				cleaned_up;
+ };
+ 
++static gboolean on_mon_tick(GtkWidget *w, GdkFrameClock *clk, gpointer data);
++
++static void wake_views(struct wall_daemon_state *st)
++{
++    for (guint i = 0; st->views && i < st->views->len; i++) {
++        struct wall_mon_view *mv = g_ptr_array_index(st->views, i);
++        if (!mv->tick_id)
++            mv->tick_id = gtk_widget_add_tick_callback(mv->gl_area, on_mon_tick, mv, NULL);
++    }
++}
++
++static void video_idle(void *data, struct ext_idle_notification_v1 *event)
++{
++    (void)event;
++    struct wall_daemon_state *st = data;
++    st->idle = true;
++}
++
++static void video_resume(void *data, struct ext_idle_notification_v1 *event)
++{
++    (void)event;
++    struct wall_daemon_state *st = data;
++    st->idle = false;
++    if (!st->occupied || st->overview)
++        wake_views(st);
++}
++
++static void bind_idle(void *data, struct wl_registry *registry, uint32_t name,
++                      const char *interface, uint32_t version)
++{
++    struct wall_daemon_state *st = data;
++    if (strcmp(interface, ext_idle_notifier_v1_interface.name) || st->notification)
++        return;
++    GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
++    if (!seat) return;
++    struct wl_seat *wlseat = gdk_wayland_seat_get_wl_seat(seat);
++    struct ext_idle_notifier_v1 *notifier = wl_registry_bind(
++        registry, name, &ext_idle_notifier_v1_interface, MIN(version, 2u));
++    static const struct ext_idle_notification_v1_listener events = {video_idle, video_resume};
++    st->notification = version >= 2 ?
++        ext_idle_notifier_v1_get_input_idle_notification(notifier, 10000, wlseat) :
++        ext_idle_notifier_v1_get_idle_notification(notifier, 10000, wlseat);
++    ext_idle_notification_v1_add_listener(st->notification, &events, st);
++    ext_idle_notifier_v1_destroy(notifier);
++}
++
++static void ignore_removed(void *data, struct wl_registry *registry, uint32_t name)
++{
++    (void)data;
++    (void)registry;
++    (void)name;
++}
++
++static gboolean focus_event(GIOChannel *io, GIOCondition condition, gpointer data)
++{
++    struct wall_daemon_state *st = data;
++    while (!(condition & (G_IO_ERR | G_IO_HUP))) {
++        g_autofree char *line = NULL;
++        GIOStatus result = g_io_channel_read_line(io, &line, NULL, NULL, NULL);
++        if (result == G_IO_STATUS_AGAIN) return G_SOURCE_CONTINUE;
++        if (result != G_IO_STATUS_NORMAL) break;
++        g_autoptr(JsonParser) parser = json_parser_new();
++        if (!json_parser_load_from_data(parser, line, -1, NULL)) continue;
++        JsonNode *root = json_parser_get_root(parser);
++        if (!JSON_NODE_HOLDS_OBJECT(root)) continue;
++        JsonObject *object = json_node_get_object(root);
++        if (json_object_has_member(object, "WindowFocusChanged")) {
++            JsonObject *focus = json_object_get_object_member(object, "WindowFocusChanged");
++            st->occupied = !json_object_get_null_member(focus, "id");
++        } else if (json_object_has_member(object, "WindowsChanged")) {
++            JsonObject *state = json_object_get_object_member(object, "WindowsChanged");
++            JsonArray *windows = json_object_get_array_member(state, "windows");
++            st->occupied = false;
++            for (guint i = 0; i < json_array_get_length(windows); ++i)
++                st->occupied |= json_object_get_boolean_member(json_array_get_object_element(windows,i),"is_focused");
++        } else if (json_object_has_member(object, "OverviewOpenedOrClosed")) {
++            JsonObject *state = json_object_get_object_member(object,"OverviewOpenedOrClosed");
++            st->overview = json_object_get_boolean_member(state,"is_open");
++        } else continue;
++        if (!st->idle && (!st->occupied || st->overview))
++            wake_views(st);
++    }
++    st->focus_watch = 0;
++    st->occupied = false;
++    if (!st->idle) wake_views(st);
++    return G_SOURCE_REMOVE;
++}
++
++static void watch_activity(struct wall_daemon_state *st, GdkDisplay *disp)
++{
++    if (!GDK_IS_WAYLAND_DISPLAY(disp)) return;
++    static const struct wl_registry_listener watcher = {bind_idle, ignore_removed};
++    st->registry = wl_display_get_registry(gdk_wayland_display_get_wl_display(disp));
++    wl_registry_add_listener(st->registry, &watcher, st);
++    const char *socket = g_getenv("NIRI_SOCKET");
++    if (!socket) return;
++    g_autoptr(GSocketClient) client = g_socket_client_new();
++    g_autoptr(GSocketAddress) address = g_unix_socket_address_new(socket);
++    g_autoptr(GSocketConnection) connection = g_socket_client_connect(client,G_SOCKET_CONNECTABLE(address),NULL,NULL);
++    if (!connection) return;
++    const char req[] = "\"EventStream\"\n";
++    if (!g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(connection)),req,sizeof(req)-1,NULL,NULL,NULL))
++        return;
++    int fd = fcntl(g_socket_get_fd(g_socket_connection_get_socket(connection)), F_DUPFD_CLOEXEC, 3);
++    if (fd < 0) return;
++    g_autoptr(GIOChannel) channel = g_io_channel_unix_new(fd);
++    g_io_channel_set_close_on_unref(channel, TRUE);
++    g_io_channel_set_encoding(channel, NULL, NULL);
++    g_io_channel_set_flags(channel, G_IO_FLAG_NONBLOCK, NULL);
++    st->focus_watch = g_io_add_watch(channel,G_IO_IN|G_IO_HUP|G_IO_ERR,focus_event,st);
++}
++
+ struct scene_prep_job {
+ 	struct wall_daemon_state	*st;
+ 	struct wall_daemon_guard	*guard;
+@@ -206,6 +326,7 @@
+ {
+ 	guint i;
+ 
++	wake_views(st);
+ 	ms_config_load(&st->cfg);
+ 	ms_wall_ensure_steam_we(&st->cfg, NULL);
+ 	++st->load_gen;
+@@ -419,6 +540,11 @@
+ 		return G_SOURCE_REMOVE;
+ 
+ 	promote_pending_video_if_ready(st);
++	if (st->video && !st->pending_video && (mv->vid_gl.last_seq >> 63) &&
++	    (st->idle || (st->occupied && !st->overview))) {
++		mv->tick_id = 0;
++		return G_SOURCE_REMOVE;
++	}
+ 
+ 	/* 锁定 Wayland 合成器 VSync 呈现时间戳，消除动画步长抖动 */
+ 	ft = clk ? gdk_frame_clock_get_frame_time(clk) :
+@@ -690,6 +816,9 @@
+ 	if (st->cleaned_up)
+ 		return;
+ 	st->cleaned_up = true;
++	if (st->focus_watch) g_source_remove(st->focus_watch);
++	if (st->notification) ext_idle_notification_v1_destroy(st->notification);
++	if (st->registry) wl_registry_destroy(st->registry);
+ 	if (st->guard)
+ 		g_atomic_int_set(&st->guard->alive, 0);
+ 
+@@ -747,6 +876,7 @@
+ 
+ 	disp = gdk_display_get_default();
+ 	if (disp) {
++		watch_activity(st, disp);
+ 		st->monitors = gdk_display_get_monitors(disp);
+ 		g_signal_connect(st->monitors, "items-changed",
+ 				 G_CALLBACK(on_monitors_changed), st);
+--- a/Makefile
++++ b/Makefile
+@@ -21,7 +21,7 @@
+ SHOT_SRC := $(GEN_DIR)/wlr-screencopy-unstable-v1-client-protocol.c
+ ICON_SVG := data/$(APP_ID).svg
+ ICON_HDR := $(GEN_DIR)/app_icon_svg.h
+-PROTO_HDRS := $(GAMMA_HDR) $(SHOT_HDR) $(ICON_HDR)
++PROTO_HDRS := $(GEN_DIR)/idle.h $(GAMMA_HDR) $(SHOT_HDR) $(ICON_HDR)
+ 
+ CORE_SRCS := src/config.c src/i18n.c src/palette.c src/bar_live.c \
+ 	src/render.c src/icons.c \
+@@ -52,9 +52,9 @@
+ SAN_FLAGS := -fsanitize=address,undefined
+ 
+ REL_OBJS := $(patsubst src/%.c,build/rel/%.o,$(ALL_SRCS)) \
+-	build/rel/gamma_proto.o build/rel/shot_proto.o
++	build/rel/gamma_proto.o build/rel/shot_proto.o build/rel/idle.o
+ DBG_OBJS := $(patsubst src/%.c,build/dbg/%.o,$(ALL_SRCS)) \
+-	build/dbg/gamma_proto.o build/dbg/shot_proto.o
++	build/dbg/gamma_proto.o build/dbg/shot_proto.o build/dbg/idle.o
+ 
+ all: $(TARGET)
+ 
+@@ -176,3 +176,16 @@
+ 	rm -rf build $(TARGET)
+ 
+ .PHONY: all debug test test-debug test-san check-width install uninstall clean
++
++IDLE_XML := $(shell pkg-config --variable=pkgdatadir wayland-protocols)/staging/ext-idle-notify/ext-idle-notify-v1.xml
++$(GEN_DIR)/idle.h: $(IDLE_XML)
++	@mkdir -p $(@D)
++	wayland-scanner client-header $< $@
++
++$(GEN_DIR)/idle.c: $(IDLE_XML)
++	@mkdir -p $(@D)
++	wayland-scanner private-code $< $@
++
++build/rel/idle.o build/dbg/idle.o: $(GEN_DIR)/idle.c
++	@mkdir -p $(@D)
++	$(CC) -std=gnu17 $(PKG_CFLAGS) -c -o $@ $<
