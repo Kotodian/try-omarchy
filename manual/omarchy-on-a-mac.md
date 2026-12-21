@@ -37,7 +37,9 @@ Omarchy runs as it does on any computer. Try Omarchy connects it to your Mac in 
 
 ## Niri-glass
 
-On a build with Niri-glass and Noctalia, run `sudo try-omarchy-desktop niri` in an Omarchy guest with greetd automatic login. Restart the VM to switch. Run `sudo try-omarchy-desktop hyprland` and restart to return to the original desktop.
+The complete Niri build starts Niri-glass and Noctalia automatically on a new VM or after an integration upgrade. It uses the standard Omarchy automatic login. If offline dependencies cannot be installed, the original desktop starts. Check `journalctl -b -u greetd` for details.
+
+To switch back, run `sudo try-omarchy-desktop hyprland` and restart the VM. To select Niri again, run `sudo try-omarchy-desktop niri` and restart.
 
 Command+Return opens Foot, Command+Space opens the Noctalia launcher, and Command+S shows the control center. Use Command+Left and Command+Right to move between columns. Command+O opens the overview.
 
@@ -45,11 +47,11 @@ Command+Shift+Space opens Omarchy Apps and Packages. Choose Apps to launch an ap
 
 Windows use 80% opacity so the glass effect shows through. Command+Shift+G toggles this for the focused window. Foot uses its own background transparency. Full-screen windows keep their original opacity.
 
-Noctalia manages the wallpaper in this session. Choose one in its settings or run `noctalia msg wallpaper-set "$HOME/Pictures/beach.png"` with your image path. This choice stays in the VM.
+Without GAMUT, Noctalia manages the wallpaper in this session. Choose one in its settings or run `noctalia msg wallpaper-set "$HOME/Pictures/beach.png"` with your image path. This choice stays in the VM.
 
 ### GAMUT
 
-The [optional GAMUT profile](../guest/package/README.md#optional-gamut-profile) adds a Waybar top bar, a Material Shell dock and GAMUT's default wallpaper. Noctalia still provides the launcher and control center. Press Command+Shift+Comma for GAMUT settings or Command+H for the Hub. Change the wallpaper in GAMUT settings.
+The complete build initializes [GAMUT](../guest/package/README.md#optional-gamut-profile) with Waybar, a Material Shell dock and the wallpaper bundled at build time. It skips initialization when conflicting profile files exist. Later starts preserve your wallpaper. Noctalia still provides the launcher and control center. Press Command+Shift+Comma for GAMUT settings or Command+H for the Hub. Change the wallpaper in GAMUT settings.
 
 With the optional [VideoToolbox bridge](../guest/package/README.md#video-wallpapers), GAMUT copies a selected MP4 through the Mac shared folder. The Mac decodes it once and sends the frames back. GAMUT keeps one local cache in `~/.cache/material-shell/video.nv12` and plays from it on subsequent logins. Playback starts with GStreamer while the cache is being prepared. Unsupported clips keep using GStreamer. On Niri, playback pauses after 10 seconds of inactivity or while a window has focus outside the overview. This affects only GAMUT video wallpapers.
 

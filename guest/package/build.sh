@@ -54,6 +54,17 @@ trap 'rm -rf "$recipe"' EXIT
 COPYFILE_DISABLE=1 tar -r "${tar_flags[@]}" -f "$recipe/recipe.tar" -C "$repo_dir" LICENSE
 
 if [[ -n ${NIRI_GLASS:-} ]]; then
+  offline=${NIRI_OFFLINE:-$(dirname "$NIRI_GLASS")/offline}
+  [[ -x $offline/gamut ]] || fail "stage the offline Niri desktop with guest/package/stage-niri.sh"
+  (cd "$offline" && shasum -a 256 -c "$package_dir/niri-offline.sha256" >/dev/null)
+  mkdir -p "$recipe/offline/packages"
+  while read -r hash path; do
+    install -m 0644 "$offline/$path" "$recipe/offline/$path"
+  done <"$package_dir/niri-offline.sha256"
+  [[ $(od -An -N8 -tx1 "$offline/default.png" | tr -d ' \n') == 89504e470d0a1a0a ]] || fail "expected a PNG wallpaper"
+  install -m 0644 "$offline/default.png" "$recipe/offline/default.png"
+  install -m 0755 "$offline/gamut" "$recipe/offline/gamut"
+  COPYFILE_DISABLE=1 tar -r "${tar_flags[@]}" -f "$recipe/recipe.tar" -C "$recipe" offline
   install -m 0755 "$NIRI_GLASS" "$recipe/niri-glass"
   COPYFILE_DISABLE=1 tar -r "${tar_flags[@]}" -f "$recipe/recipe.tar" -C "$recipe" niri-glass
 fi

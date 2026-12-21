@@ -25,6 +25,8 @@ The guest is an ordinary Omarchy system. It updates itself with
 `omarchy update`, including its kernel, and can switch channels with
 `omarchy-channel-set`. Try Omarchy changes no file Omarchy owns.
 
+The Niri build carries a signed offline dependency set inside the integration package. Its greetd wrapper runs after package installation and owner provisioning. The desktop session creates the initial GAMUT profile as the logged-in user. The factory disk and existing VM storage layout are identical across desktop variants.
+
 ## What happens when the app opens
 
 The Swift launcher presents a start menu on every app open. It reports optional

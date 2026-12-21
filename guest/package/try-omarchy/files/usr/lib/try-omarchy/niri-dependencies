@@ -1,0 +1,25 @@
+#!/bin/bash
+# Called by greetd after the app's package transaction, never inside pacman.
+set -euo pipefail
+shopt -s nullglob
+packages=(/usr/share/try-omarchy/offline/packages/*.pkg.tar.xz)
+(( ${#packages[@]} )) || exit 1
+missing=()
+for file in "${packages[@]}"; do
+  name=${file##*/}
+  name=${name%-*-*-*}
+  pacman -Qq "$name" >/dev/null 2>&1 && continue
+  [[ -s $file.sig ]] || exit 1
+  missing+=("$file")
+done
+if (( ${#missing[@]} )); then
+  # No sync repositories, downloads, replacements or downgrades.
+  config=$(mktemp)
+  trap 'unlink "$config"' EXIT
+  printf '[options]\nArchitecture = auto\nLocalFileSigLevel = Required TrustedOnly\n' >"$config"
+  pacman --config "$config" -U --needed --noconfirm "${missing[@]}"
+fi
+for program in niri niri-session noctalia foot waybar xwayland-satellite; do
+  [[ -x /usr/bin/$program ]] || exit 1
+done
+/usr/lib/try-omarchy/niri-glass validate -c /usr/share/try-omarchy/niri/config.kdl

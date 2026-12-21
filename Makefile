@@ -56,6 +56,7 @@ help:
 	  '' \
 	  'Component builds:' \
 	  '  make guest          Ensure dist/guest (try-omarchy package and factory disk) is current (Docker)' \
+	  '  make niri-app       Build the complete offline Niri desktop with video wallpapers' \
 	  '  make niri-glass     Build the optional compositor inside ARM64 Linux' \
 	  '  make guest-package  Rebuild only the try-omarchy package; the next app build bundles it' \
 	  '  make runtime        Ensure macos/.build/qemu-gpu-runtime is current' \
@@ -190,6 +191,11 @@ guest: guest-package
 .PHONY: niri-glass
 niri-glass:
 	@"$(ROOT)/guest/package/build-niri-glass.sh"
+
+.PHONY: niri-app
+niri-app: export NIRI_GLASS := $(ROOT)/dist/niri/niri-glass
+niri-app: export OMARCHY_VIDEO_WALLPAPER := 1
+niri-app: app
 
 guest-package:
 	@OMARCHY_FORCE_BUILD="$(FORCE)" "$(BUILD_CACHE)" \

@@ -51,6 +51,9 @@ _battery_version=1.3.0
 
 package() {
   if [[ -f $startdir/niri-glass ]]; then
+    install -d "$pkgdir/usr/share/try-omarchy" "$pkgdir/usr/lib/systemd/system/greetd.service.d"
+    cp -r "$startdir/offline" "$pkgdir/usr/share/try-omarchy/offline"
+    printf '[Service]\nExecStart=\nExecStart=/usr/lib/try-omarchy/niri-greetd\n' >"$pkgdir/usr/lib/systemd/system/greetd.service.d/80-try-omarchy.conf"
     install -Dm0755 "$startdir/niri-glass" "$pkgdir/usr/lib/try-omarchy/niri-glass"
   fi
   cp -r --preserve=mode "$startdir/files/." "$pkgdir/"
@@ -72,7 +75,7 @@ package() {
 }
 
 if [[ -f $startdir/niri-glass ]]; then
-  pkgrel=60.1
+  pkgrel=61.2
   license+=('GPL-3.0-or-later')
   optdepends+=('foot: terminal' 'niri: session manager and IPC client' 'noctalia: desktop shell' 'xwayland-satellite: X11 applications')
 fi

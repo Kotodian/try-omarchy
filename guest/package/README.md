@@ -223,13 +223,15 @@ goes once Omarchy's aarch64 Aquamarine carries the upstream fix.
 
 Run `make niri-glass` in an aarch64 Linux checkout with Rust, Git, the [niri build dependencies](https://github.com/niri-wm/niri/wiki/Getting-Started) and libdisplay-info 0.3 matching the guest. The build applies [Niri-glass](https://github.com/zaroutt/Niri-glass) to its pinned niri revision and validates the session configuration. Copy `dist/niri/niri-glass` to the same location on the Mac when building on a separate machine.
 
-Run `make guest NIRI_GLASS="$PWD/dist/niri/niri-glass"` on the Mac. Keep that variable set for subsequent builds of this variant. For an existing test VM use `make guest-package NIRI_GLASS="$PWD/dist/niri/niri-glass"` and install niri, noctalia, foot and xwayland-satellite separately in the guest. The package upgrade itself remains offline.
+The full variant boots without downloading desktop packages. On ARM64 Linux, build GAMUT at revision `676aadcc34339796b2ce96b98835eca1de8dc758` with the video patch below. Run `NIRI_WALLPAPER=/path/to/image.png guest/package/stage-niri.sh /path/to/GAMUT dist/niri/offline` with the exact signed archives in `guest/package/niri-offline.sha256` in the pacman cache. Foot comes with the base image. Copy the staged directory and niri-glass to `dist/niri/` on the Mac. Keep personal wallpapers out of source control.
 
-The session uses Omarchy's greetd autologin entry. The default session and its login files stay intact. See [desktop selection](../../manual/omarchy-on-a-mac.md#niri-glass).
+Run `make niri-app` to build the full app including the video helper. To build only the upgrade package, run `make guest-package NIRI_GLASS="$PWD/dist/niri/niri-glass"`. The default build without NIRI_GLASS stays on the upstream desktop.
+
+The Niri variant installs a vendor greetd drop-in. The startup wrapper installs missing signed dependencies from the local bundle after the integration transaction finishes. An explicit desktop selection in /etc takes priority. The per-user launcher renders a profile in isolation and only imports Niri, Waybar, Material Shell and related units into an unused profile. Existing user settings take precedence. See [desktop selection](../../manual/omarchy-on-a-mac.md#niri-glass).
 
 ### Optional GAMUT profile
 
-Use a fresh Niri-glass account with the [GAMUT build and runtime dependencies](https://github.com/Kuimuztion/GAMUT/blob/676aadcc34339796b2ce96b98835eca1de8dc758/README.md#arch-linux). On Arch Linux ARM use `otf-material-icons` for Material Icons. The guest package ships only the profile. The following one-time setup needs network access and runs as the desktop user in a Niri terminal. GAMUT generates Waybar and Niri configuration and may also change GTK, Mako and Kitty settings.
+For a manual installation on an older build only, use a fresh Niri-glass account with the [GAMUT build and runtime dependencies](https://github.com/Kuimuztion/GAMUT/blob/676aadcc34339796b2ce96b98835eca1de8dc758/README.md#arch-linux). On Arch Linux ARM use `otf-material-icons` for Material Icons. The guest package ships only the profile. The following one-time setup needs network access and runs as the desktop user in a Niri terminal. GAMUT generates Waybar and Niri configuration and may also change GTK, Mako and Kitty settings.
 
 ```bash
 (

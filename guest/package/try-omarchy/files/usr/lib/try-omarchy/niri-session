@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 export XDG_CURRENT_DESKTOP=niri XDG_SESSION_DESKTOP=niri XDG_SESSION_TYPE=wayland
+export PATH="$HOME/.local/bin:$PATH"
+/usr/lib/try-omarchy/niri-profile || echo 'GAMUT setup failed, retaining the standard Niri session' >&2
 config=${XDG_CONFIG_HOME:-$HOME/.config}/noctalia
 mkdir -p "$config"
 if [[ ! -e $config/00-try-omarchy.toml && ! -L $config/00-try-omarchy.toml ]]; then

@@ -2,6 +2,12 @@
 set -eu
 config=/etc/greetd/config.toml
 runtime=/run/try-omarchy/niri-greetd.toml
+if [[ -d /usr/share/try-omarchy/offline ]] && grep -Fxq '[initial_session]' "$config"; then
+  if ! /usr/lib/try-omarchy/niri-dependencies; then
+    echo 'Niri offline setup failed, using the original desktop' >&2
+    exec /usr/bin/greetd
+  fi
+fi
 if [[ -x /usr/lib/try-omarchy/niri-glass && -x /usr/bin/niri-session && -x /usr/bin/noctalia && -r $config ]]; then
   sed '/^\[initial_session\]$/,/^\[/s|^command = "/usr/share/omarchy/default/splash/login-session"$|command = "/usr/lib/try-omarchy/niri-session"|' "$config" >"$runtime"
   exec /usr/bin/greetd -c "$runtime"

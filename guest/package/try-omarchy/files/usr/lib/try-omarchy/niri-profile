@@ -1,0 +1,34 @@
+#!/bin/bash
+# Run as the desktop user. Generate in isolation so GAMUT cannot replace
+# existing GTK, terminal, notification or compositor preferences.
+set -euo pipefail
+base=/usr/share/try-omarchy
+profile=$base/gamut
+bundle=$base/offline
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+[[ -x $bundle/gamut && $config == "$HOME/.config" ]] || exit 0
+for path in "$config"/{niri/config.kdl,niri/material-shell.kdl,material-shell,waybar,noctalia/90-gamut.toml,systemd/user/niri.service.d/zz-gamut.conf,systemd/user/gamut-{shell,waybar}.service} "$HOME"/.local/{bin/gamut,share/gamut}; do
+  [[ ! -e $path && ! -L $path ]] || exit 0
+done
+stage=$(mktemp -d)
+trap 'rm -r -- "$stage"' EXIT
+mkdir -p "$stage/.config"
+cp -r "$profile"/{material-shell,niri} "$stage/.config/"
+(
+  cd "$stage"
+  env -i PATH=/usr/bin HOME="$stage" XDG_CONFIG_HOME="$stage/.config" XDG_CURRENT_DESKTOP=niri NIRI_SOCKET="$stage/offline" \
+    "$bundle/gamut" --wallpaper "$bundle/default.png" --deploy
+)
+cd "$stage/.config"
+test -s waybar/config.jsonc
+test -s niri/material-shell.kdl
+/usr/lib/try-omarchy/niri-glass validate -c "$PWD/niri/config.kdl"
+mkdir -p "$HOME/.local/bin" "$HOME/.local/share/gamut/wallpapers" "$config"/{niri,noctalia,systemd/user/niri.service.d}
+ln -s "$bundle/gamut" "$HOME/.local/bin/gamut"
+ln -s "$bundle/default.png" "$HOME/.local/share/gamut/wallpapers/default.png"
+ln -s "$profile/video-cache.py" "$HOME/.local/share/gamut/video-cache.py"
+cp -rn waybar material-shell "$config/"
+cp -n niri/{config,material-shell}.kdl "$config/niri/"
+cp -n "$profile"/systemd/user/gamut-*.service "$config/systemd/user/"
+cp -n "$profile"/systemd/user/niri.service.d/zz-gamut.conf "$config/systemd/user/niri.service.d/"
+cp -n "$profile"/noctalia/90-gamut.toml "$config/noctalia/"

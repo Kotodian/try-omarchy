@@ -10,7 +10,10 @@ case ${1:-} in
     install -d "$dir"
     printf '[Service]\nExecStart=\nExecStart=/usr/lib/try-omarchy/niri-greetd\n' >"$dir/90-try-omarchy.conf"
     ;;
-  hyprland) rm -f "$dir/90-try-omarchy.conf" ;;
+  hyprland)
+    install -d "$dir"
+    printf '[Service]\nExecStart=\nExecStart=/usr/bin/greetd\n' >"$dir/90-try-omarchy.conf"
+    ;;
   *) echo "Usage: try-omarchy-desktop niri|hyprland" >&2; exit 2 ;;
 esac
 systemctl daemon-reload

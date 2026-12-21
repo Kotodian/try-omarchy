@@ -28,6 +28,39 @@ def run(script, *args, env=None, check=True):
 
 
 class NiriSession(unittest.TestCase):
+    def test_niri_offline_dependencies_have_detached_signatures(self):
+        manifest = (PACKAGE.parent / "niri-offline.sha256").read_text().splitlines()
+        files = {line.split()[1] for line in manifest}
+        archives = {f for f in files if f.endswith(".pkg.tar.xz")}
+        for name in ("niri", "noctalia", "xwayland-satellite", "waybar"):
+            self.assertTrue(any(f.startswith(f"packages/{name}-") for f in archives))
+        self.assertEqual({f + ".sig" for f in archives}, {f for f in files if f.endswith(".sig")})
+        for script in (PACKAGE.parent / "stage-niri.sh", LIB / "niri-dependencies", LIB / "niri-profile"):
+            subprocess.run(["bash", "-n", str(script)], check=True)
+
+    def test_niri_profile_preserves_existing_files_and_dangling_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            base = home / "bundle"
+            (base / "offline").mkdir(parents=True)
+            gamut = base / "offline/gamut"
+            gamut.write_text("#!/bin/bash\nexit 23\n")
+            gamut.chmod(0o755)
+            script = home / "profile"
+            script.write_text((LIB / "niri-profile").read_text().replace(
+                "base=/usr/share/try-omarchy", 'base="$HOME/bundle"'))
+            env = {"HOME": tmp, "XDG_CONFIG_HOME": str(home / ".config")}
+            config = home / ".config/niri/config.kdl"
+            config.parent.mkdir(parents=True)
+            config.write_text("custom")
+            run(script, env=env)
+            self.assertEqual(config.read_text(), "custom")
+            config.unlink()
+            config.symlink_to("unavailable")
+            run(script, env=env)
+            self.assertTrue(config.is_symlink())
+            self.assertFalse((home / ".local").exists())
+
     def test_optional_gamut_profile(self):
         profile = FILES / "usr/share/try-omarchy/gamut"
         units = profile / "systemd/user"
