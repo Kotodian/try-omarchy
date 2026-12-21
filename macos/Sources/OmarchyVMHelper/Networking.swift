@@ -7,6 +7,10 @@ enum VMNetworkMode: String, Codable, CaseIterable {
 }
 
 struct VMNetworkPreferences: Codable, Equatable {
+    // Only the standalone launcher owns the vmnet service. Embedded clients
+    // still supply their own policy, and an explicit NAT choice always wins.
+    static let launcherDefault = VMNetworkPreferences(mode: .subnet, subnet: "10.0.2.0/24", subnetSSH: false)
+
     var mode: VMNetworkMode = .nat
     var interface: String = ""
     var wifiCompatibility: Bool = false
@@ -19,13 +23,18 @@ struct VMNetworkPreferenceStore {
     static let key = "networkPreferences"
     let storage: any LauncherSettingsStorage
 
-    init(storage: any LauncherSettingsStorage) { self.storage = storage }
+    let initial: VMNetworkPreferences
+
+    init(storage: any LauncherSettingsStorage, initial: VMNetworkPreferences = VMNetworkPreferences()) {
+        self.storage = storage
+        self.initial = initial
+    }
 
     init(defaults: UserDefaults) { self.init(storage: defaults) }
 
     func load() -> VMNetworkPreferences {
-        guard let data = storage.settingData(forKey: Self.key),
-              let payload = try? JSONDecoder().decode(Payload.self, from: data),
+        guard let data = storage.settingData(forKey: Self.key) else { return initial }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
               payload.version == 1 else { return VMNetworkPreferences() }
         return payload.preferences
     }

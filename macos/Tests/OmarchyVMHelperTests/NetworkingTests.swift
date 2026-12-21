@@ -4,6 +4,20 @@ import Testing
 
 @Suite("Networking policy")
 struct NetworkingTests {
+    @Test("Standalone app starts on vmnet but keeps an explicit NAT choice")
+    func launcherDefault() throws {
+        let name = "launcher-network-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = VMNetworkPreferenceStore(storage: defaults, initial: .launcherDefault)
+        let env = VMNetworkPolicy.environment(base: [:], preferences: store.load())
+        #expect(env[VMNetworkPolicy.modeKey] == "subnet")
+        #expect(env[VMNetworkPolicy.subnetKey] == "10.0.2.0/24")
+        #expect(env[VMNetworkPolicy.sshKey] == "0")
+        try store.save(VMNetworkPreferences(mode: .nat))
+        #expect(store.load().mode == .nat)
+    }
+
     @Test("Private networks persist and do not inherit bridge or forwarding options")
     func privateSubnet() throws {
         let name = "subnet-tests-\(UUID().uuidString)"

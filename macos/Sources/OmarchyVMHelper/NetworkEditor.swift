@@ -48,7 +48,7 @@ final class NetworkEditor: NSObject {
         alert.addButton(withTitle: "Cancel")
         mode.addItems(withTitles: ["Shared connection (NAT)", "Bridged, own LAN address", "Private subnet (vmnet)"])
         mode.selectItem(at: VMNetworkMode.allCases.firstIndex(of: preferences.mode) ?? 0)
-        subnet.stringValue = preferences.subnet ?? "10.77.1.0/24"
+        subnet.stringValue = preferences.subnet ?? VMNetworkPreferences.launcherDefault.subnet ?? ""
         subnet.setAccessibilityLabel("Private IPv4 subnet")
         subnetSSH.state = preferences.subnetSSH == true ? .on : .off
         mode.target = self; mode.action = #selector(update)

@@ -126,7 +126,7 @@ final class VMApplicationController: NSObject, NSApplicationDelegate {
         self.sharedFolderStore = SharedFolderPreferenceStore(storage: vmSettings)
         self.usbDeviceStore = USBDevicePreferenceStore(storage: vmSettings)
         self.portForwardingStore = PortForwardingPreferenceStore(storage: vmSettings)
-        self.networkStore = VMNetworkPreferenceStore(storage: vmSettings)
+        self.networkStore = VMNetworkPreferenceStore(storage: vmSettings, initial: .launcherDefault)
         self.fullscreenPreferenceStore = FullscreenPreferenceStore(storage: vmSettings)
         self.keyboardRoutingPreferenceStore = KeyboardRoutingPreferenceStore(storage: vmSettings)
         self.startupPreferenceStore = startupPreferenceStore
@@ -513,7 +513,7 @@ final class VMApplicationController: NSObject, NSApplicationDelegate {
         sharedFolderStore.save(.disabled)
         usbDeviceStore.save(.disabled)
         try? portForwardingStore.save([])
-        try? networkStore.save(VMNetworkPreferences())
+        try? networkStore.save(.launcherDefault)
         fullscreenPreferenceStore.save(.defaults)
         keyboardRoutingPreferenceStore.save(.defaults)
         resourcePreferenceStore.clear()
