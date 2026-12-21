@@ -81,6 +81,13 @@
     assert(flags & VIRGL_RENDERER_NO_VIRGL);
 --- a/src/virglrenderer.c
 +++ b/src/virglrenderer.c
+@@ -864,5 +864,5 @@
+    /* VIRGL_RENDERER_THREAD_SYNC is a hint and can be silently ignored */
+    if (!has_eventfd() || getenv("VIRGL_DISABLE_MT"))
+-      flags &= ~VIRGL_RENDERER_THREAD_SYNC;
++      flags &= ~(VIRGL_RENDERER_THREAD_SYNC | VIRGL_RENDERER_ASYNC_FENCE_CB);
+ 
+    if (state.client_initialized && (state.cookie != cookie ||
 @@ -1302,5 +1302,5 @@
     struct virgl_context *ctx = NULL;
     struct virgl_resource *res = virgl_resource_lookup(res_handle);
@@ -135,22 +142,6 @@
 +         return false;
        VkResult ret = vk->GetMemoryMetalHandleEXT(mem->device->base.handle.device, &metal_info, &metal_heap);
        if (ret != VK_SUCCESS) {
---- a/src/venus/vkr_physical_device.c
-+++ b/src/venus/vkr_physical_device.c
-@@ -312,12 +312,9 @@
-    uint32_t emulated_count = 0;
-    physical_dev->is_dma_buf_emulated = !physical_dev->EXT_external_memory_dma_buf && physical_dev->EXT_external_memory_metal;
--   emulated_count += 2*physical_dev->is_dma_buf_emulated;
-+   emulated_count += physical_dev->is_dma_buf_emulated;
-    emulated_count += !physical_dev->EXT_image_drm_format_modifier;
-    emulated_count += !physical_dev->EXT_queue_family_foreign;
-    exts = realloc(exts, sizeof(*exts) * (advertised_count + emulated_count));
-    if (physical_dev->is_dma_buf_emulated) {
--      strcpy(prop.extensionName, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
--      prop.specVersion = vkr_extension_get_spec_version(prop.extensionName);
--      exts[advertised_count++] = prop;
-       strcpy(prop.extensionName, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
-       prop.specVersion = vkr_extension_get_spec_version(prop.extensionName);
 --- a/src/venus/vkr_library.c
 +++ b/src/venus/vkr_library.c
 @@ -37,6 +37,6 @@
@@ -162,3 +153,286 @@
 +#define LIBVULKAN  "@loader_path/libvulkan.dylib"
  #else
  #define LIBVULKAN1 "libvulkan.so.1"
+--- a/src/venus/vkr_physical_device.c
++++ b/src/venus/vkr_physical_device.c
+@@ -253,4 +253,37 @@
+ }
+ 
++static bool
++vkr_can_share_heap(struct vkr_physical_device *dev)
++{
++   const char *sharing = getenv("OMARCHY_QEMU_GPU_DMABUF");
++   if (!sharing || strcmp(sharing, "1"))
++      return false;
++
++   const VkPhysicalDeviceExternalImageFormatInfo external = {
++      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO,
++      .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLHEAP_BIT_EXT,
++   };
++   const VkPhysicalDeviceImageFormatInfo2 info = {
++      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
++      .pNext = &external,
++      .format = VK_FORMAT_R8G8B8A8_UNORM,
++      .type = VK_IMAGE_TYPE_2D,
++      .tiling = VK_IMAGE_TILING_LINEAR,
++      .usage = VK_IMAGE_USAGE_SAMPLED_BIT,
++   };
++   VkExternalImageFormatProperties props = {
++      .sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES,
++   };
++   VkImageFormatProperties2 result = {
++      .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,
++      .pNext = &props,
++   };
++   const VkExternalMemoryFeatureFlags required =
++      VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT | VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT;
++   return dev->proc_table.GetPhysicalDeviceImageFormatProperties2(
++             dev->base.handle.physical_device, &info, &result) == VK_SUCCESS &&
++          (props.externalMemoryProperties.externalMemoryFeatures & required) == required;
++}
++
+ static void
+ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
+@@ -312,12 +345,15 @@
+    uint32_t emulated_count = 0;
+    physical_dev->is_dma_buf_emulated = !physical_dev->EXT_external_memory_dma_buf && physical_dev->EXT_external_memory_metal;
+-   emulated_count += 2*physical_dev->is_dma_buf_emulated;
++   const bool expose_dma_buf = physical_dev->is_dma_buf_emulated && vkr_can_share_heap(physical_dev);
++   emulated_count += physical_dev->is_dma_buf_emulated + expose_dma_buf;
+    emulated_count += !physical_dev->EXT_image_drm_format_modifier;
+    emulated_count += !physical_dev->EXT_queue_family_foreign;
+    exts = realloc(exts, sizeof(*exts) * (advertised_count + emulated_count));
+-   if (physical_dev->is_dma_buf_emulated) {
++   if (expose_dma_buf) {
+       strcpy(prop.extensionName, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
+       prop.specVersion = vkr_extension_get_spec_version(prop.extensionName);
+       exts[advertised_count++] = prop;
++   }
++   if (physical_dev->is_dma_buf_emulated) {
+       strcpy(prop.extensionName, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
+       prop.specVersion = vkr_extension_get_spec_version(prop.extensionName);
+@@ -818,9 +854,5 @@
+       if (info && info->handleType & VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) {
+          info->handleType &= ~VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+-         info->handleType |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLTEXTURE_BIT_EXT;
+-      }
+-      if (info && info->handleType & VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) {
+-         info->handleType &= ~VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+-         info->handleType |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLTEXTURE_BIT_EXT;
++         info->handleType |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLHEAP_BIT_EXT;
+       }
+    }
+@@ -834,11 +866,13 @@
+       VkExternalImageFormatProperties *img_props = vkr_find_struct(
+          args->pImageFormatProperties->pNext, VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES);
++      if (!img_props || args->ret != VK_SUCCESS)
++         return;
+       VkExternalMemoryProperties *props = &img_props->externalMemoryProperties;
+-      if (img_props && (props->exportFromImportedHandleTypes & VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLTEXTURE_BIT_EXT)) {
+-         props->exportFromImportedHandleTypes &= ~VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLTEXTURE_BIT_EXT;
++      if (props->exportFromImportedHandleTypes & VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLHEAP_BIT_EXT) {
++         props->exportFromImportedHandleTypes &= ~VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLHEAP_BIT_EXT;
+          props->exportFromImportedHandleTypes |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+       }
+-      if (img_props && (props->compatibleHandleTypes & VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLTEXTURE_BIT_EXT)) {
+-         props->compatibleHandleTypes &= ~VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLTEXTURE_BIT_EXT;
++      if (props->compatibleHandleTypes & VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLHEAP_BIT_EXT) {
++         props->compatibleHandleTypes &= ~VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLHEAP_BIT_EXT;
+          props->compatibleHandleTypes |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+       }
+--- a/src/venus/vkr_image.c
++++ b/src/venus/vkr_image.c
+@@ -23,5 +23,5 @@
+          /* add in supported handles */
+          if (dev->physical_device->is_metal_export_supported) {
+-            ext_create_info->handleTypes |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLTEXTURE_BIT_EXT;
++            ext_create_info->handleTypes |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLHEAP_BIT_EXT;
+          }
+       }
+--- a/server/render_protocol.h
++++ b/server/render_protocol.h
+@@ -167,5 +167,5 @@
+    enum virgl_resource_fd_type fd_type;
+    uint64_t size;
+-   /* followed by 1 fd */
++   void *metal_heap;
+ };
+ 
+--- a/server/render_context.c
++++ b/server/render_context.c
+@@ -86,14 +86,16 @@
+                                         int fd_count)
+ {
+-   if (fd_count != 1) {
+-      render_log("failed to attach resource with fd_count %d", fd_count);
+-      return false;
+-   }
+-
+-   /* classic 3d resource with valid size reuses the blob import path here */
+-   const struct render_context_op_import_resource_request *req =
+-      &request->import_resource;
++   const struct render_context_op_import_resource_request *req = &request->import_resource;
++   if (req->fd_type == VIRGL_RESOURCE_METAL_HEAP) {
++      if (!ctx->in_process || fd_count || !req->metal_heap || !req->size)
++         return false;
++      bool ok = render_state_import_resource(ctx->ctx_id, req->res_id, req->fd_type,
++                                             -1, req->size, req->metal_heap);
++      return render_socket_send_reply(&ctx->socket, &ok, sizeof(ok));
++   }
++   if (fd_count != 1 || req->metal_heap)
++      return false;
+    return render_state_import_resource(ctx->ctx_id, req->res_id, req->fd_type, fds[0],
+-                                       req->size);
++                                       req->size, NULL);
+ }
+ 
+--- a/src/proxy/proxy_context.c
++++ b/src/proxy/proxy_context.c
+@@ -460,4 +460,21 @@
+       return;
+ 
++   if (res->fd_type == VIRGL_RESOURCE_METAL_HEAP) {
++      const struct render_context_op_import_resource_request req = {
++         .header.op = RENDER_CONTEXT_OP_IMPORT_RESOURCE,
++         .res_id = res_id,
++         .fd_type = res->fd_type,
++         .size = res->map_size,
++         .metal_heap = res->metal_heap,
++      };
++      bool ok = false;
++      if (proxy_socket_send_request(&ctx->socket, &req, sizeof(req)) &&
++          proxy_socket_receive_reply(&ctx->socket, &ok, sizeof(ok)) && ok)
++         proxy_context_resource_add(ctx, res_id);
++      else
++         proxy_log("failed to attach Metal heap %u", res_id);
++      return;
++   }
++
+    /* The current render protocol only supports importing dma-buf, shm or pipe resource
+     * that can be exported to dma-buf. A protocol change is needed when there exists use
+--- a/server/render_state.c
++++ b/server/render_state.c
+@@ -241,8 +241,9 @@
+                              enum virgl_resource_fd_type fd_type,
+                              int fd,
+-                             uint64_t size)
+-{
+-   SCOPE_LOCK_RENDERER();
+-   return vkr_renderer_import_resource(ctx_id, res_id, fd_type, fd, size);
++                             uint64_t size,
++                             void *metal_heap)
++{
++   SCOPE_LOCK_RENDERER();
++   return vkr_renderer_import_resource(ctx_id, res_id, fd_type, fd, size, metal_heap);
+ }
+ 
+--- a/server/render_state.h
++++ b/server/render_state.h
+@@ -50,5 +50,6 @@
+                              enum virgl_resource_fd_type fd_type,
+                              int fd,
+-                             uint64_t size);
++                             uint64_t size,
++                             void *metal_heap);
+ 
+ void
+--- a/src/venus/vkr_renderer.c
++++ b/src/venus/vkr_renderer.c
+@@ -221,11 +221,12 @@
+                              enum virgl_resource_fd_type fd_type,
+                              int fd,
+-                             uint64_t size)
++                             uint64_t size,
++                             void *metal_heap)
+ {
+    TRACE_FUNC();
+ 
+    assert(res_id);
+-   assert(fd_type == VIRGL_RESOURCE_FD_DMABUF || fd_type == VIRGL_RESOURCE_FD_OPAQUE);
+-   assert(fd >= 0);
++   assert((fd_type == VIRGL_RESOURCE_METAL_HEAP && metal_heap && fd == -1) ||
++          ((fd_type == VIRGL_RESOURCE_FD_DMABUF || fd_type == VIRGL_RESOURCE_FD_OPAQUE) && fd >= 0));
+    assert(size);
+ 
+@@ -234,5 +235,5 @@
+       return false;
+ 
+-   return vkr_context_import_resource(ctx, res_id, fd_type, fd, size);
++   return vkr_context_import_resource(ctx, res_id, fd_type, fd, size, metal_heap);
+ }
+ 
+--- a/src/venus/vkr_renderer.h
++++ b/src/venus/vkr_renderer.h
+@@ -71,5 +71,6 @@
+                              enum virgl_resource_fd_type fd_type,
+                              int fd,
+-                             uint64_t size);
++                             uint64_t size,
++                             void *metal_heap);
+ 
+ void
+--- a/src/venus/vkr_context.c
++++ b/src/venus/vkr_context.c
+@@ -416,6 +416,13 @@
+                             enum virgl_resource_fd_type fd_type,
+                             int fd,
+-                            uint64_t size)
+-{
++                            uint64_t size,
++                            void *metal_heap)
++{
++   if (fd_type == VIRGL_RESOURCE_METAL_HEAP) {
++      if (!metal_heap || vkr_context_get_resource(ctx, res_id))
++         return false;
++      return vkr_context_import_resource_metal(ctx, res_id, size, fd_type, metal_heap);
++   }
++
+    if (fd_type == VIRGL_RESOURCE_FD_SHM)
+       return vkr_context_import_resource_from_shm(ctx, res_id, size, fd);
+--- a/src/venus/vkr_context.h
++++ b/src/venus/vkr_context.h
+@@ -142,5 +142,6 @@
+                             enum virgl_resource_fd_type fd_type,
+                             int fd,
+-                            uint64_t size);
++                            uint64_t size,
++                            void *metal_heap);
+ 
+ void
+--- a/src/vrend/vrend_metal.m
++++ b/src/vrend/vrend_metal.m
+@@ -25,4 +25,6 @@
+       { VIRGL_FORMAT_B8G8R8A8_UNORM, MTLPixelFormatBGRA8Unorm },
+       { VIRGL_FORMAT_B8G8R8A8_SRGB, MTLPixelFormatBGRA8Unorm_sRGB },
++      { VIRGL_FORMAT_R16G16B16X16_FLOAT, MTLPixelFormatRGBA16Float },
++      { VIRGL_FORMAT_R8G8B8X8_UNORM, MTLPixelFormatRGBA8Unorm },
+       { VIRGL_FORMAT_R16G16B16A16_FLOAT, MTLPixelFormatRGBA16Float },
+       { VIRGL_FORMAT_R32G32B32A32_FLOAT, MTLPixelFormatRGBA32Float },
+@@ -178,5 +180,11 @@
+       descriptor.resourceOptions = mtl_heap.resourceOptions;
+       deviceAlignment = [mtl_device minimumLinearTextureAlignmentForPixelFormat:descriptor.pixelFormat];
+-      bytesPerRow = align(desc->stride, deviceAlignment);
++      bytesPerRow = desc->stride;
++      if (!deviceAlignment || !bytesPerRow || bytesPerRow % deviceAlignment ||
++          !desc->width || !desc->height || desc->offset ||
++          desc->height > mtl_heap.size / bytesPerRow) {
++         [descriptor release];
++         return false;
++      }
+       id<MTLBuffer> mtl_buffer = [mtl_heap newBufferWithLength:bytesPerRow * desc->height
+                                                        options:mtl_heap.resourceOptions
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -14106,7 +14106,9 @@
+             return EINVAL;
+          }
+-         if (args->plane_count > 1) {
+-            virgl_warn("%s: ignoring plane_count = %d and using the first one\n",
+-                       __func__, args->plane_count);
++         if (args->plane_count != 1 || args->modifier ||
++             !args->plane_strides[0] || args->height > res->map_size / args->plane_strides[0] ||
++             args->width > args->plane_strides[0] / MAX2(1, util_format_get_blocksize(args->format))) {
++            FREE(gr);
++            return EINVAL;
+          }
+          const struct vrend_metal_texture_description desc = {

@@ -82,6 +82,15 @@ case ${OMARCHY_QEMU_GPU_VENUS:-$venus_default} in
     ;;
   *) fail "OMARCHY_QEMU_GPU_VENUS must be 0 or 1" ;;
 esac
+display_gl=on
+case ${OMARCHY_QEMU_GPU_DMABUF:-0} in
+  0) ;;
+  1)
+    [[ -n $gpu_features && $venus_library == libvulkan_kosmickrisp.dylib ]] || fail "DMA-BUF requires KosmicKrisp Venus"
+    display_gl=es
+    ;;
+  *) fail "OMARCHY_QEMU_GPU_DMABUF must be 0 or 1" ;;
+esac
 [[ -d $guest_input && ! -L $guest_input ]] || fail "guest directory is missing or unsafe: $guest_input"
 guest_dir=$(cd "$guest_input" && pwd -P)
 
@@ -856,7 +865,7 @@ qemu_args=(
   -drive "if=none,id=omarchy-root,file=${working_disk//,/,,},format=raw,media=disk,cache=writeback"
   -device 'virtio-blk-pci,drive=omarchy-root,serial=omarchy-root,bootindex=0'
   -device "virtio-gpu-gl-pci,id=omarchy-gpu,max_outputs=$display_count,xres=$gpu_xres,yres=$gpu_yres,romfile=$gpu_features"
-  -display "cocoa,gl=on,show-cursor=on,zoom-to-fit=on,full-screen=$full_screen,full-grab=on,immersive=$immersive,swap-opt-cmd=off$cocoa_host_keys$cocoa_media_keys$cocoa_release_key"
+  -display "cocoa,gl=$display_gl,show-cursor=on,zoom-to-fit=on,full-screen=$full_screen,full-grab=on,immersive=$immersive,swap-opt-cmd=off$cocoa_host_keys$cocoa_media_keys$cocoa_release_key"
   -device 'virtio-keyboard-pci,romfile='
   -device 'virtio-tablet-pci,romfile='
   -device 'virtio-pinch-pci,romfile='

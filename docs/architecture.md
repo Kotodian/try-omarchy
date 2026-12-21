@@ -431,7 +431,11 @@ beside the camera and windows start below it. See
 
 Local builds can expose Vulkan alongside the VirGL OpenGL path. QEMU advertises the host page size and a 2 GiB host-visible address window. Venus buffers must respect the Mac's page size even on Linux guests with 4 KiB pages. QEMU maps them as individual subregions so HVF sees the correct backing memory.
 
-The renderer exchanges framed messages over Unix stream sockets. Its worker runs in the QEMU process to share Metal heaps. This experimental mode increases the amount of host code handling guest graphics commands in process. Local builds use MoltenVK or KosmicKrisp for Metal. KosmicKrisp runs geometry shaders through its own compute passes. The local patch maps wireframe drawing to Metal triangle fill state and triangle point mode to point draws. The native Cocoa OpenGL path cannot import these heaps as Linux DMA-BUFs, so Venus presents through shared memory with an extra copy.
+The renderer exchanges framed messages over Unix stream sockets. Its worker runs in the QEMU process to share Metal heaps. This experimental mode increases the amount of host code handling guest graphics commands in process. Local builds use MoltenVK or KosmicKrisp for Metal. KosmicKrisp runs geometry shaders through its own compute passes. The local patch maps wireframe drawing to Metal triangle fill state and triangle point mode to point draws. The default Cocoa OpenGL path cannot import these heaps, so Venus presents through shared memory with an extra copy.
+
+With experimental DMA-BUF sharing, Linux DRM PRIME owns the file descriptors. Two Venus contexts can attach the same virtio-gpu resource. The in-process renderer acknowledges the import after retaining the Metal heap. No Metal pointer crosses into the guest. On hosts without eventfd, QEMU polls for fence completion.
+
+The ANGLE display path imports a single linear plane at offset zero from the heap. It checks the stride and allocation bounds. This avoids staging the supported images through a second guest display buffer. It does not guarantee direct scanout or eliminate compositor work.
 
 ### Video wallpaper cache
 
