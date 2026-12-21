@@ -292,7 +292,7 @@ The probe supplies post-vertex positions directly. It does not intercept applica
 
 Install `vulkan-loader` and `molten-vk` with Homebrew. Run `OMARCHY_VENUS_PREFIX="$(brew --prefix)" make app` to include the loader, Metal driver and licenses in a local development build. Standard builds omit these files. Set `OMARCHY_QEMU_GPU_VENUS=0` before launching the app to disable Venus.
 
-For a KosmicKrisp build, set `OMARCHY_QEMU_GPU_DMABUF=1` when launching the runtime to test DMA-BUF sharing with ANGLE. This changes the OpenGL capabilities visible to the guest. Leave it unset for the native OpenGL desktop. Fully shut down the VM before switching.
+KosmicKrisp with Venus uses ANGLE and shares supported linear Vulkan images through DMA-BUF by default. MoltenVK and sessions without Venus use native OpenGL.
 
 Copy [the sharing test](Tests/venus) to Linux with Make, GCC, Vulkan headers and the Vulkan loader. Run `make check` there. It requires Apple Venus and verifies a linear RGBA image in two processes by passing a DMA-BUF descriptor across exec and checking writes in both directions. Run both cube checks below with `MESA_LOG_LEVEL=debug VN_DEBUG=wsi`. Check for `prime_blit=0`, motion in the window and no resource import errors in the host log. Repeat short 120-frame launches after resizing. In an ANGLE desktop session, check that `systemctl --user show-environment` includes `VN_PERF=no_async_present` and that the video wallpaper moves when the workspace is empty.
 

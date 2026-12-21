@@ -155,14 +155,21 @@
  #define LIBVULKAN1 "libvulkan.so.1"
 --- a/src/venus/vkr_physical_device.c
 +++ b/src/venus/vkr_physical_device.c
-@@ -253,4 +253,37 @@
+@@ -253,4 +253,44 @@
  }
  
 +static bool
 +vkr_can_share_heap(struct vkr_physical_device *dev)
 +{
-+   const char *sharing = getenv("OMARCHY_QEMU_GPU_DMABUF");
-+   if (!sharing || strcmp(sharing, "1"))
++   VkPhysicalDeviceDriverProperties driver = {
++      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES,
++   };
++   VkPhysicalDeviceProperties2 properties = {
++      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
++      .pNext = &driver,
++   };
++   dev->proc_table.GetPhysicalDeviceProperties2(dev->base.handle.physical_device, &properties);
++   if (driver.driverID != VK_DRIVER_ID_MESA_KOSMICKRISP)
 +      return false;
 +
 +   const VkPhysicalDeviceExternalImageFormatInfo external = {
@@ -193,7 +200,7 @@
 +
  static void
  vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
-@@ -312,12 +345,15 @@
+@@ -312,12 +352,15 @@
     uint32_t emulated_count = 0;
     physical_dev->is_dma_buf_emulated = !physical_dev->EXT_external_memory_dma_buf && physical_dev->EXT_external_memory_metal;
 -   emulated_count += 2*physical_dev->is_dma_buf_emulated;
@@ -211,7 +218,7 @@
 +   if (physical_dev->is_dma_buf_emulated) {
        strcpy(prop.extensionName, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
        prop.specVersion = vkr_extension_get_spec_version(prop.extensionName);
-@@ -818,9 +854,5 @@
+@@ -818,9 +861,5 @@
        if (info && info->handleType & VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) {
           info->handleType &= ~VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
 -         info->handleType |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLTEXTURE_BIT_EXT;
@@ -222,7 +229,7 @@
 +         info->handleType |= VK_EXTERNAL_MEMORY_HANDLE_TYPE_MTLHEAP_BIT_EXT;
        }
     }
-@@ -834,11 +866,13 @@
+@@ -834,11 +873,13 @@
        VkExternalImageFormatProperties *img_props = vkr_find_struct(
           args->pImageFormatProperties->pNext, VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES);
 +      if (!img_props || args->ret != VK_SUCCESS)

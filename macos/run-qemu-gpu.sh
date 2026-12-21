@@ -83,14 +83,9 @@ case ${OMARCHY_QEMU_GPU_VENUS:-$venus_default} in
   *) fail "OMARCHY_QEMU_GPU_VENUS must be 0 or 1" ;;
 esac
 display_gl=on
-case ${OMARCHY_QEMU_GPU_DMABUF:-0} in
-  0) ;;
-  1)
-    [[ -n $gpu_features && $venus_library == libvulkan_kosmickrisp.dylib ]] || fail "DMA-BUF requires KosmicKrisp Venus"
-    display_gl=es
-    ;;
-  *) fail "OMARCHY_QEMU_GPU_DMABUF must be 0 or 1" ;;
-esac
+if [[ -n $gpu_features && $venus_library == libvulkan_kosmickrisp.dylib ]]; then
+  display_gl=es
+fi
 [[ -d $guest_input && ! -L $guest_input ]] || fail "guest directory is missing or unsafe: $guest_input"
 guest_dir=$(cd "$guest_input" && pwd -P)
 
