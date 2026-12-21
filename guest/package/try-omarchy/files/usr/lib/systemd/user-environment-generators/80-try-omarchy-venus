@@ -1,0 +1,7 @@
+#!/bin/sh
+if [ -r /run/try-omarchy/cmdline ] && grep -Eq '(^| )tryomarchy\.angle=1( |$)' /run/try-omarchy/cmdline; then
+  case ",${VN_PERF:-}," in
+    *,no_async_present,*) ;;
+    *) printf 'VN_PERF=%sno_async_present\n' "${VN_PERF:+$VN_PERF,}" ;;
+  esac
+fi

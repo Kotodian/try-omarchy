@@ -304,6 +304,10 @@ fi
 # --- host settings for the guest (credential tryomarchy.host) ---------------------
 host_options="omarchy.qemu_virgl=1 omarchy.virgl_dual_source=1"
 
+if [[ $display_gl == es ]]; then
+  host_options+=" tryomarchy.angle=1"
+fi
+
 source "$script_dir/qemu-port-forwarding.sh"
 source "$script_dir/qemu-networking.sh"
 qemu_network_validate

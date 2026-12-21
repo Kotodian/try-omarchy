@@ -435,6 +435,8 @@ The renderer exchanges framed messages over Unix stream sockets. Its worker runs
 
 With experimental DMA-BUF sharing, Linux DRM PRIME owns the file descriptors. Two Venus contexts can attach the same virtio-gpu resource. The in-process renderer acknowledges the import after retaining the Metal heap. No Metal pointer crosses into the guest. On hosts without eventfd, QEMU polls for fence completion.
 
+The launcher reports ANGLE through the per-boot host settings. GAMUT selects OpenGL ES 3.0 and GLSL ES for its wallpaper in this mode. Native OpenGL sessions keep the desktop 3.3 shaders. The guest user manager disables asynchronous Venus presentation in ANGLE sessions to avoid a wait between Wayland window reconfiguration and the presentation thread. This can reduce frame throughput.
+
 The ANGLE display path imports a single linear plane at offset zero from the heap. It checks the stride and allocation bounds. This avoids staging the supported images through a second guest display buffer. It does not guarantee direct scanout or eliminate compositor work.
 
 ### Video wallpaper cache

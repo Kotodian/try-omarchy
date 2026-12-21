@@ -294,7 +294,7 @@ Install `vulkan-loader` and `molten-vk` with Homebrew. Run `OMARCHY_VENUS_PREFIX
 
 For a KosmicKrisp build, set `OMARCHY_QEMU_GPU_DMABUF=1` when launching the runtime to test DMA-BUF sharing with ANGLE. This changes the OpenGL capabilities visible to the guest. Leave it unset for the native OpenGL desktop. Fully shut down the VM before switching.
 
-Copy [the sharing test](Tests/venus) to Linux with Make, GCC, Vulkan headers and the Vulkan loader. Run `make check` there. It requires Apple Venus and verifies a linear RGBA image in two processes by passing a DMA-BUF descriptor across exec and checking writes in both directions. Run both cube checks below with `MESA_LOG_LEVEL=debug VN_DEBUG=wsi`. Check for `prime_blit=0`, motion in the window and no resource import errors in the host log.
+Copy [the sharing test](Tests/venus) to Linux with Make, GCC, Vulkan headers and the Vulkan loader. Run `make check` there. It requires Apple Venus and verifies a linear RGBA image in two processes by passing a DMA-BUF descriptor across exec and checking writes in both directions. Run both cube checks below with `MESA_LOG_LEVEL=debug VN_DEBUG=wsi`. Check for `prime_blit=0`, motion in the window and no resource import errors in the host log. Repeat short 120-frame launches after resizing. In an ANGLE desktop session, check that `systemctl --user show-environment` includes `VN_PERF=no_async_present` and that the video wallpaper moves when the workspace is empty.
 
 Use a guest with `VIRTIO_GPU_F_BLOB_ALIGNMENT` support and a matching Mesa Venus driver. Tested with Linux 7.3.6 and Mesa 26.3.2. Verify the GPU name and both window systems with `vulkaninfo --summary`, `vkcube --wsi wayland --c 120` and `vkcube --wsi xcb --c 120`.
 

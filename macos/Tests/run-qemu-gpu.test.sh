@@ -319,7 +319,10 @@ assert_contains "$output" "Venus requires a bundled Vulkan loader and Metal driv
 touch "$resources/runtime/lib/libvulkan_kosmickrisp.dylib"
 assert_contains "$(launch)" "romfile=,blob=on,hostmem=2G,venus=on"
 assert_contains "$(launch)" "gl=on"
-assert_contains "$(OMARCHY_QEMU_GPU_DMABUF=1 launch)" "gl=es"
+assert_not_contains "$(launch)" "tryomarchy.angle=1"
+output=$(OMARCHY_QEMU_GPU_DMABUF=1 launch)
+assert_contains "$output" "gl=es"
+assert_contains "$output" "tryomarchy.angle=1"
 output=$(OMARCHY_QEMU_GPU_DMABUF=1 OMARCHY_QEMU_GPU_VENUS=0 launch) && fail "DMA-BUF ran without Venus"
 output=$(OMARCHY_QEMU_GPU_DMABUF=bad launch) && fail "invalid DMA-BUF setting launched"
 rm "$resources/runtime/kosmickrisp_icd.json" "$resources/runtime/lib/libvulkan.1.dylib" "$resources/runtime/lib/libvulkan_kosmickrisp.dylib"

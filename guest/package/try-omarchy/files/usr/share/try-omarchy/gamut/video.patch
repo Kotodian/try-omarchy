@@ -1,7 +1,33 @@
+--- /dev/null
++++ b/include/we_gl.h
+@@ -0,0 +1,18 @@
++#pragma once
++
++#include <epoxy/gl.h>
++#include <glib.h>
++
++static inline void we_shader_source(GLuint shader, const char *src)
++{
++	static const char desktop[] = "#version 330 core\n";
++	if (!epoxy_is_desktop_gl() && g_str_has_prefix(src, desktop)) {
++		const char *parts[] = {
++			"#version 300 es\nprecision highp float;\nprecision highp int;\n",
++			src + sizeof(desktop) - 1
++		};
++		glShaderSource(shader, 2, parts, NULL);
++	} else {
++		glShaderSource(shader, 1, &src, NULL);
++	}
++}
 --- a/src/we_video.c
 +++ b/src/we_video.c
-@@ -48,7 +48,81 @@
-  * 三缓冲无阻塞交换：write_idx 归 GStreamer 解码线程独占，read_idx 归 GL 渲染
+@@ -20,4 +20,5 @@
+ #include <string.h>
+ 
++#include "we_gl.h"
+ #include "shell_ipc.h"
+ #include "we_video.h"
+@@ -49,5 +50,79 @@
   * 线程独占，ready_idx 保存最新帧；锁内仅交换下标，杜绝 4K 拷贝互锁掉帧。
   */
 +struct vt_header {
@@ -81,9 +107,18 @@
 +	struct vt_loop vt;
  	GstElement		*pipe;
  	GstElement		*appsink;
- 	guint			bus_watch;
-@@ -392,6 +466,11 @@
- 	v->ready_idx = 1;
+@@ -65,7 +140,7 @@
+ 	"out vec2 v_uv;\n"
+ 	"void main() {\n"
+-	"  vec2 pos = vec2((gl_VertexID & 1) * 2.0 - 1.0,\n"
+-	"                  (gl_VertexID & 2) - 1.0);\n"
+-	"  v_uv = vec2((gl_VertexID & 1) * 1.0,\n"
++	"  vec2 pos = vec2(float(gl_VertexID & 1) * 2.0 - 1.0,\n"
++	"                  float(gl_VertexID & 2) - 1.0);\n"
++	"  v_uv = vec2(float(gl_VertexID & 1) * 1.0,\n"
+ 	"              1.0 - float((gl_VertexID >> 1) & 1));\n"
+ 	"  gl_Position = vec4(pos, 0.0, 1.0);\n"
+@@ -393,4 +468,9 @@
  	v->read_idx = 2;
  
 +	vt_request(&v->vt, video_path);
@@ -93,18 +128,14 @@
 +	}
  	v->pipe = gst_element_factory_make("playbin3", "ms-wall-video");
  	if (!v->pipe)
- 		v->pipe = gst_element_factory_make("playbin", "ms-wall-video");
-@@ -438,6 +517,8 @@
- 		gst_object_unref(v->pipe);
+@@ -439,4 +519,6 @@
  		v->pipe = NULL;
  	}
 +	if (v->vt.file)
 +		g_mapped_file_unref(v->vt.file);
  	g_mutex_clear(&v->lock);
  	for (i = 0; i < 3; ++i) {
- 		free(v->slots[i].buf_y);
-@@ -455,6 +536,20 @@
- 
+@@ -456,4 +538,18 @@
  	if (!v)
  		return false;
 +	if (v->vt.attempts && g_get_monotonic_time() >= v->vt.poll) {
@@ -123,9 +154,14 @@
 +		return (UINT64_C(1) << 63 | vt_frame(&v->vt)) != last_seq;
  	g_mutex_lock(&v->lock);
  	seq = v->slots[v->ready_idx].seq;
- 	if (v->slots[v->read_idx].seq > seq)
-@@ -726,7 +821,25 @@
- 	if (!init_video_gl(gl))
+@@ -469,5 +565,5 @@
+ 	GLint ok = 0;
+ 
+-	glShaderSource(sh, 1, &src, NULL);
++	we_shader_source(sh, src);
+ 	glCompileShader(sh);
+ 	glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+@@ -727,5 +823,23 @@
  		return;
  
 -	upload_video_planes(v, gl);
@@ -150,11 +186,9 @@
 +	}
  	glViewport(0, 0, view_w, view_h);
  	glDisable(GL_DEPTH_TEST);
- 	glDisable(GL_BLEND);
 --- a/src/wall_daemon.c
 +++ b/src/wall_daemon.c
-@@ -12,6 +12,10 @@
-  */
+@@ -13,4 +13,8 @@
  #include <epoxy/gl.h>
  #include <errno.h>
 +#include <fcntl.h>
@@ -163,9 +197,7 @@
 +#include "idle.h"
  #include <gio/gio.h>
  #include <gio/gunixsocketaddress.h>
- #include <glib-unix.h>
-@@ -62,6 +66,10 @@
- 
+@@ -63,4 +67,8 @@
  /* 动态壁纸守护进程全局状态：通过 load_gen 代际号自动丢弃过时的后台加载任务 */
  struct wall_daemon_state {
 +	bool idle, occupied, overview;
@@ -174,9 +206,7 @@
 +	struct ext_idle_notification_v1 *notification;
  	GtkApplication			*app;
  	GSocketService			*ipc_svc;
- 	GListModel			*monitors;
-@@ -81,6 +89,118 @@
- 	bool				cleaned_up;
+@@ -82,4 +90,116 @@
  };
  
 +static gboolean on_mon_tick(GtkWidget *w, GdkFrameClock *clk, gpointer data);
@@ -293,17 +323,13 @@
 +
  struct scene_prep_job {
  	struct wall_daemon_state	*st;
- 	struct wall_daemon_guard	*guard;
-@@ -206,6 +326,7 @@
- {
+@@ -207,4 +327,5 @@
  	guint i;
  
 +	wake_views(st);
  	ms_config_load(&st->cfg);
  	ms_wall_ensure_steam_we(&st->cfg, NULL);
- 	++st->load_gen;
-@@ -419,6 +540,11 @@
- 		return G_SOURCE_REMOVE;
+@@ -420,4 +541,9 @@
  
  	promote_pending_video_if_ready(st);
 +	if (st->video && !st->pending_video && (mv->vid_gl.last_seq >> 63) &&
@@ -313,9 +339,19 @@
 +	}
  
  	/* 锁定 Wayland 合成器 VSync 呈现时间戳，消除动画步长抖动 */
- 	ft = clk ? gdk_frame_clock_get_frame_time(clk) :
-@@ -690,6 +816,9 @@
- 	if (st->cleaned_up)
+@@ -516,6 +642,9 @@
+ 
+ 	mv->gl_area = gtk_gl_area_new();
+-	gtk_gl_area_set_allowed_apis(GTK_GL_AREA(mv->gl_area), GDK_GL_API_GL);
+-	gtk_gl_area_set_required_version(GTK_GL_AREA(mv->gl_area), 3, 3);
++	g_autofree char *settings = NULL;
++	g_file_get_contents("/run/try-omarchy/cmdline", &settings, NULL, NULL);
++	gboolean es = settings && g_regex_match_simple("(^| )tryomarchy[.]angle=1( |$)", settings, 0, 0);
++	gtk_gl_area_set_allowed_apis(GTK_GL_AREA(mv->gl_area), es ? GDK_GL_API_GLES : GDK_GL_API_GL);
++	gtk_gl_area_set_required_version(GTK_GL_AREA(mv->gl_area), 3, es ? 0 : 3);
+ 	gtk_gl_area_set_has_depth_buffer(GTK_GL_AREA(mv->gl_area), FALSE);
+ 	gtk_gl_area_set_auto_render(GTK_GL_AREA(mv->gl_area), FALSE);
+@@ -691,4 +820,7 @@
  		return;
  	st->cleaned_up = true;
 +	if (st->focus_watch) g_source_remove(st->focus_watch);
@@ -323,15 +359,57 @@
 +	if (st->registry) wl_registry_destroy(st->registry);
  	if (st->guard)
  		g_atomic_int_set(&st->guard->alive, 0);
- 
-@@ -747,6 +876,7 @@
- 
+@@ -748,4 +880,5 @@
  	disp = gdk_display_get_default();
  	if (disp) {
 +		watch_activity(st, disp);
  		st->monitors = gdk_display_get_monitors(disp);
  		g_signal_connect(st->monitors, "items-changed",
- 				 G_CALLBACK(on_monitors_changed), st);
+--- a/src/we_puppet.c
++++ b/src/we_puppet.c
+@@ -17,4 +17,5 @@
+ #include <string.h>
+ 
++#include "we_gl.h"
+ #include "we_puppet.h"
+ 
+@@ -660,5 +661,5 @@
+ 	GLint ok = 0;
+ 
+-	glShaderSource(sh, 1, &src, NULL);
++	we_shader_source(sh, src);
+ 	glCompileShader(sh);
+ 	glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+--- a/src/we_particles.c
++++ b/src/we_particles.c
+@@ -18,4 +18,5 @@
+ #include <string.h>
+ 
++#include "we_gl.h"
+ #include "shell_ipc.h"
+ #include "we_particles.h"
+@@ -771,5 +772,5 @@
+ 	GLint ok = 0;
+ 
+-	glShaderSource(sh, 1, &src, NULL);
++	we_shader_source(sh, src);
+ 	glCompileShader(sh);
+ 	glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+--- a/src/we_scene.c
++++ b/src/we_scene.c
+@@ -23,4 +23,5 @@
+ #include <time.h>
+ 
++#include "we_gl.h"
+ #include "shell_ipc.h"
+ #include "we_particles.h"
+@@ -307,5 +308,5 @@
+ 	GLint ok = 0;
+ 
+-	glShaderSource(sh, 1, &src, NULL);
++	we_shader_source(sh, src);
+ 	glCompileShader(sh);
+ 	glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
 --- a/Makefile
 +++ b/Makefile
 @@ -21,7 +21,7 @@

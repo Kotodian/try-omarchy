@@ -277,6 +277,24 @@ fi
                 self.assertEqual(migrated, expected)
 
 
+class VenusPresentation(unittest.TestCase):
+    def test_angle_only_and_preserves_other_options(self):
+        generator = FILES / "usr/lib/systemd/user-environment-generators/80-try-omarchy-venus"
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Path(tmp) / "cmdline"
+            script = generator.read_text().replace("/run/try-omarchy/cmdline", str(settings))
+            def generate(value, perf=""):
+                settings.write_text(value)
+                return subprocess.check_output(["/bin/sh", "-c", script], text=True,
+                                               env={**os.environ, "VN_PERF": perf})
+            self.assertEqual(generate("tryomarchy.angle=0"), "")
+            self.assertEqual(generate("tryomarchy.angle=10"), "")
+            self.assertEqual(generate("tryomarchy.angle=1"), "VN_PERF=no_async_present\n")
+            self.assertEqual(generate("x tryomarchy.angle=1 y", "no_multi_ring"),
+                             "VN_PERF=no_multi_ring,no_async_present\n")
+            self.assertEqual(generate("tryomarchy.angle=1", "no_async_present"), "")
+
+
 class HostConfig(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
