@@ -4,6 +4,9 @@ decoder="$PWD/.build/video/omarchy-video"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
+"${decoder%/*}/test-surface"
+[[ ! -e .try-video.reply && ! -e .try-surface.partial ]]
+if env -u TRY_VIDEO_PORT "$decoder" --surface </dev/null; then exit 1; fi
 printf 'invalid' > bad.mp4
 if "$decoder" < bad.mp4 > output; then exit 1; fi
 [[ ! -s output ]]

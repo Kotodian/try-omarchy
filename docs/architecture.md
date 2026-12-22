@@ -439,9 +439,17 @@ The launcher reports ANGLE through the per-boot host settings. GAMUT selects Ope
 
 The ANGLE display path imports a single linear plane at offset zero from the heap. It checks the stride and allocation bounds. This avoids staging the supported images through a second guest display buffer. It does not guarantee direct scanout or eliminate compositor work.
 
+### Video wallpaper streaming
+
+With the video helper and a shared folder, the ANGLE launcher advertises `tryomarchy.surface=1`. GAMUT publishes the compressed MP4 as `.try-surface.request`. A separate process snapshots and validates the input under the same 128 MiB, codec, duration and frame-count limits as the cache path. VideoToolbox decodes to native-size NV12 IOSurfaces. The worker reorders up to four frames, paces them by timestamp and loops the clip. The Mach queue holds two frames. When the desktop stops requesting frames the decoder blocks. The 45-second watchdog renews during backpressure.
+
+Only the compressed source and a 44-byte reply cross the shared folder. Reserve `.try-surface.request`, `.try-surface.partial` and `.try-surface.reply`. The reply contains little-endian magic `0x31534656`, width and height as 32-bit words followed by the source SHA-256. The helper sends IOSurface rights through a per-launch Mach port. No guest-provided surface ID is looked up.
+
+GAMUT exports two VirtIO-GPU resources as PRIME descriptors and imports them through EGL. After completing the previous draw it submits a seven-word VirGL command with header `0x000656fe`, the Y and UV resource handles and the first 16 digest bytes. The renderer checks the context, dimensions, formats and bindings before attaching R8 and RG8 textures from the same surface. Each Metal texture retains a shared lease on the surface. GAMUT waits on the execbuffer completion fence before sampling. This path uses the existing DRM render node and needs no privileged guest service. It avoids copying decoded frames to a guest file or uploading them through a PBO. Niri still composites the result.
+
 ### Video wallpaper cache
 
-An opt-in Mac helper runs alongside QEMU when a folder is shared. The desktop client atomically publishes an MP4 as `.try-video.request` in that folder. The helper accepts regular files up to 128 MiB and snapshots the input into private temporary storage. AVFoundation forbids external references. A separate process requires a hardware VideoToolbox decoder and has a 45-second deadline. H.264 and HEVC clips are limited to 60 seconds, 900 frames and 2 GiB of output. The output pixel budget is 2560 × 1440, preserving aspect ratio.
+Older clients and native OpenGL sessions can use the cache protocol. The desktop client atomically publishes an MP4 as `.try-video.request` in that folder. The helper accepts regular files up to 128 MiB and snapshots the input into private temporary storage. AVFoundation forbids external references. A separate process requires a hardware VideoToolbox decoder and has a 45-second deadline. H.264 and HEVC clips are limited to 60 seconds, 900 frames and 2 GiB of output. The output pixel budget is 2560 × 1440, preserving aspect ratio.
 
 The helper publishes `.try-video.reply` by rename. The client checks the SHA-256 of the source and copies the reply into a single guest cache before removing the shared copy. The host expires uncollected replies after 90 seconds. Reserve `.try-video.request`, `.try-video.partial` and `.try-video.reply` for this protocol. A guest with write access to the share can request decoding while this option is enabled.
 
@@ -451,4 +459,4 @@ The first 8192 bytes contain little-endian magic `0x3156544f`, width, height and
 
 The VM's `try_omarchy_video_sync` DKMS module provides a root-only device for a video bridge to reserve two distinct VirtIO-GPU DMA-BUF planes together. The caller supplies a sync file for the operation's completion before starting independent work. A writer needs both planes idle. Readers may overlap once the writer finishes. A busy plane returns `EBUSY` and lock contention returns `EAGAIN`. Neither failure attaches a fence. The caller must signal completion even if work is cancelled and must avoid submitting work that waits on its own fence.
 
-This interface coordinates access to existing resources. The file-based wallpaper path remains in use until the host can bind video surfaces to those resources and relay completion.
+The streaming wallpaper client uses the VirtIO-GPU command fence directly. It does not open this root-only device.

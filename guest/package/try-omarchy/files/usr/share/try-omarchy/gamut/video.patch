@@ -21,13 +21,16 @@
 +}
 --- a/src/we_video.c
 +++ b/src/we_video.c
-@@ -20,4 +20,5 @@
+@@ -20,6 +20,8 @@
  #include <string.h>
  
 +#include "we_gl.h"
  #include "shell_ipc.h"
  #include "we_video.h"
-@@ -49,5 +50,79 @@
++#include "try_planes.h"
+ 
+ /* GStreamer playbin3 flags: 仅启用视频轨，彻底关闭音频与字幕解码 */
+@@ -49,5 +51,92 @@
   * 线程独占，ready_idx 保存最新帧；锁内仅交换下标，杜绝 4K 拷贝互锁掉帧。
   */
 +struct vt_header {
@@ -36,6 +39,8 @@
 +};
 +
 +struct vt_loop {
++    unsigned width, height;
++    gint64 deadline, check;
 +    GMappedFile *file;
 +    const struct vt_header *header;
 +    uint32_t order[900];
@@ -86,6 +91,17 @@
 +    g_checksum_update(sum, (const guchar *)g_mapped_file_get_contents(source), g_mapped_file_get_length(source));
 +    gsize len = sizeof(loop->hash);
 +    g_checksum_get_digest(sum, loop->hash, &len);
++    g_autofree char *boot = NULL;
++    if (g_file_get_contents("/run/try-omarchy/cmdline", &boot, NULL, NULL) &&
++        strstr(boot, "tryomarchy.surface=1") && g_file_test("/mnt/mac", G_FILE_TEST_IS_DIR)) {
++        unlink("/mnt/mac/.try-surface.reply");
++        char *live[] = {"/usr/bin/python3", "/usr/share/try-omarchy/gamut/video-cache.py",
++                        (char *)path, "--surface", NULL};
++        if (g_spawn_async(NULL, live, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL)) {
++            loop->deadline = g_get_monotonic_time() + 6000000;
++            return;
++        }
++    }
 +    if (vt_load(loop))
 +        return;
 +    char *argv[] = {"/usr/bin/python3", script, (char *)path, NULL};
@@ -107,7 +123,7 @@
 +	struct vt_loop vt;
  	GstElement		*pipe;
  	GstElement		*appsink;
-@@ -65,7 +140,7 @@
+@@ -65,7 +154,7 @@
  	"out vec2 v_uv;\n"
  	"void main() {\n"
 -	"  vec2 pos = vec2((gl_VertexID & 1) * 2.0 - 1.0,\n"
@@ -118,7 +134,7 @@
 +	"  v_uv = vec2(float(gl_VertexID & 1) * 1.0,\n"
  	"              1.0 - float((gl_VertexID >> 1) & 1));\n"
  	"  gl_Position = vec4(pos, 0.0, 1.0);\n"
-@@ -393,4 +468,9 @@
+@@ -393,4 +482,9 @@
  	v->read_idx = 2;
  
 +	vt_request(&v->vt, video_path);
@@ -128,17 +144,43 @@
 +	}
  	v->pipe = gst_element_factory_make("playbin3", "ms-wall-video");
  	if (!v->pipe)
-@@ -439,4 +519,6 @@
+@@ -420,5 +514,5 @@
+ 
+ 	/* 直接进入 PLAYING 态流畅起播，不做启动回跳 seek 杜绝首秒卡顿 */
+-	gst_element_set_state(v->pipe, GST_STATE_PLAYING);
++	if (!v->vt.deadline) gst_element_set_state(v->pipe, GST_STATE_PLAYING);
+ 	return v;
+ }
+@@ -439,4 +533,6 @@
  		v->pipe = NULL;
  	}
 +	if (v->vt.file)
 +		g_mapped_file_unref(v->vt.file);
  	g_mutex_clear(&v->lock);
  	for (i = 0; i < 3; ++i) {
-@@ -456,4 +538,18 @@
+@@ -456,4 +552,37 @@
  	if (!v)
  		return false;
-+	if (v->vt.attempts && g_get_monotonic_time() >= v->vt.poll) {
++	if (v->vt.deadline && g_get_monotonic_time() >= v->vt.check) {
++        struct vt_loop *loop = &v->vt;
++        loop->check = g_get_monotonic_time() + (loop->width ? 1000000 : 150000);
++        unsigned int meta[11];
++        int fd = open("/mnt/mac/.try-surface.reply", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
++        bool match = fd >= 0 && read(fd, meta, sizeof(meta)) == sizeof(meta) &&
++            meta[0] == 0x31534656 && !memcmp(meta + 3, loop->hash, 32) &&
++            meta[1] && meta[2] && meta[1] <= 4096 && meta[2] <= 4096 && !((meta[1]|meta[2]) & 1);
++        if (fd >= 0) close(fd);
++        if (match) {
++            loop->width = meta[1];
++            loop->height = meta[2];
++            loop->deadline = g_get_monotonic_time() + 2500000;
++        } else if (g_get_monotonic_time() > loop->deadline) {
++            loop->width = loop->deadline = 0;
++            if (v->pipe) gst_element_set_state(v->pipe, GST_STATE_PLAYING);
++        }
++    }
++    if (v->vt.width) return true;
++    if (v->vt.attempts && g_get_monotonic_time() >= v->vt.poll) {
 +		v->vt.poll = g_get_monotonic_time() + 500000;
 +		--v->vt.attempts;
 +		if (vt_load(&v->vt)) {
@@ -154,19 +196,61 @@
 +		return (UINT64_C(1) << 63 | vt_frame(&v->vt)) != last_seq;
  	g_mutex_lock(&v->lock);
  	seq = v->slots[v->ready_idx].seq;
-@@ -469,5 +565,5 @@
+@@ -469,5 +598,5 @@
  	GLint ok = 0;
  
 -	glShaderSource(sh, 1, &src, NULL);
 +	we_shader_source(sh, src);
  	glCompileShader(sh);
  	glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
-@@ -727,5 +823,23 @@
+@@ -529,5 +658,10 @@
+ 	if (!gl || !gl->ready)
+ 		return;
+-	if (gl->pbo[0] || gl->pbo[1])
++	if (gl->live) {
++        glDeleteTextures(2, gl->live->textures);
++        planes_close(gl->live);
++        g_free(gl->live);
++    }
++    if (gl->pbo[0] || gl->pbo[1])
+ 		glDeleteBuffers(2, gl->pbo);
+ 	if (gl->tex_y)
+@@ -727,5 +861,53 @@
  		return;
  
 -	upload_video_planes(v, gl);
-+	if (v->vt.file) {
-+		const struct vt_header *h = v->vt.header;
++	if (gl->live && (!v->vt.width || memcmp(gl->live->digest, v->vt.hash, 32))) {
++        glDeleteTextures(2, gl->live->textures);
++        planes_close(gl->live);
++        g_clear_pointer(&gl->live, g_free);
++        gl->tex_w = gl->tex_h = 0;
++        gl->last_seq = 0;
++    }
++    if (v->vt.width) {
++        if (!gl->live) {
++            gl->live = g_new0(struct video_planes, 1);
++            gl->live->fd = -1;
++            if (!planes_open(gl->live, v->vt.width, v->vt.height)) {
++                g_clear_pointer(&gl->live, g_free);
++                v->vt.width = v->vt.deadline = 0;
++                if (v->pipe) gst_element_set_state(v->pipe, GST_STATE_PLAYING);
++                return;
++            }
++            memcpy(gl->live->digest, v->vt.hash, 32);
++            g_message("VideoToolbox DMA-BUF %ux%u", v->vt.width, v->vt.height);
++        }
++        glFinish();
++        if (!planes_next(gl->live, v->vt.hash)) {
++            v->vt.width = v->vt.deadline = 0;
++            if (v->pipe) gst_element_set_state(v->pipe, GST_STATE_PLAYING);
++            return;
++        }
++        gl->tex_w = v->vt.width;
++        gl->tex_h = v->vt.height;
++        gl->tex_fmt = VFMT_NV12;
++        gl->last_seq = UINT64_C(1) << 63;
++    } else if (v->vt.file) {
++        const struct vt_header *h = v->vt.header;
 +		unsigned frame = vt_frame(&v->vt);
 +		uint64_t seq = (UINT64_C(1) << 63) | frame;
 +		if (gl->last_seq != seq) {
@@ -186,6 +270,17 @@
 +	}
  	glViewport(0, 0, view_w, view_h);
  	glDisable(GL_DEPTH_TEST);
+@@ -756,8 +938,8 @@
+ 
+ 	glActiveTexture(GL_TEXTURE0);
+-	glBindTexture(GL_TEXTURE_2D, gl->tex_y);
++	glBindTexture(GL_TEXTURE_2D, gl->live ? gl->live->textures[0] : gl->tex_y);
+ 	glUniform1i(gl->u_tex_y, 0);
+ 	glActiveTexture(GL_TEXTURE1);
+-	glBindTexture(GL_TEXTURE_2D, gl->tex_u);
++	glBindTexture(GL_TEXTURE_2D, gl->live ? gl->live->textures[1] : gl->tex_u);
+ 	glUniform1i(gl->u_tex_u, 1);
+ 	glActiveTexture(GL_TEXTURE2);
 --- a/src/wall_daemon.c
 +++ b/src/wall_daemon.c
 @@ -13,4 +13,8 @@
@@ -450,3 +545,99 @@
 +build/rel/idle.o build/dbg/idle.o: $(GEN_DIR)/idle.c
 +	@mkdir -p $(@D)
 +	$(CC) -std=gnu17 $(PKG_CFLAGS) -c -o $@ $<
+--- a/include/we_video.h
++++ b/include/we_video.h
+@@ -37,4 +37,5 @@
+  */
+ struct ms_we_video_gl {
++	struct video_planes *live;
+ 	GLuint		prog;
+ 	GLuint		vao;
+--- /dev/null
++++ b/include/try_planes.h
+@@ -0,0 +1,85 @@
++#include <poll.h>
++#include <epoxy/egl.h>
++#include <fcntl.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++#include <libdrm/virtgpu_drm.h>
++#include <libdrm/drm_fourcc.h>
++
++struct video_planes {
++    uint8_t digest[32];
++    int fd;
++    unsigned handles[2], resources[2];
++    GLuint textures[2];
++};
++
++static void planes_close(struct video_planes *p)
++{
++    if (p->fd >= 0) close(p->fd);
++    p->fd = -1;
++}
++
++static bool planes_open(struct video_planes *p, unsigned w, unsigned h)
++{
++    EGLDisplay display = eglGetCurrentDisplay();
++    if (!w || !h || w > 4096 || h > 4096 || ((w | h) & 1)) return false;
++    if (display == EGL_NO_DISPLAY || !epoxy_has_egl_extension(display, "EGL_EXT_image_dma_buf_import"))
++        return false;
++    p->fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
++    if (p->fd < 0) return false;
++    glGetError();
++    glGenTextures(2, p->textures);
++    for (unsigned i = 0; i < 2; i++) {
++        struct drm_virtgpu_resource_create res = {
++            .target = 2, .format = 64 + i, .bind = 8 | (1u << 20) | (1u << 22),
++            .width = w >> i, .height = h >> i, .depth = 1, .array_size = 1,
++            .size = w * (h >> i), .stride = w
++        };
++        if (ioctl(p->fd, DRM_IOCTL_VIRTGPU_RESOURCE_CREATE, &res))
++            goto fail;
++        p->handles[i] = res.bo_handle;
++        p->resources[i] = res.res_handle;
++        struct drm_prime_handle prime = { .handle = res.bo_handle, .flags = DRM_CLOEXEC | DRM_RDWR };
++        if (ioctl(p->fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &prime))
++            goto fail;
++        EGLint attrs[] = {
++            EGL_WIDTH, w >> i, EGL_HEIGHT, h >> i,
++            EGL_LINUX_DRM_FOURCC_EXT, i ? DRM_FORMAT_GR88 : DRM_FORMAT_R8,
++            EGL_DMA_BUF_PLANE0_FD_EXT, prime.fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, 0,
++            EGL_DMA_BUF_PLANE0_PITCH_EXT, w, EGL_NONE
++        };
++        EGLImageKHR image = eglCreateImageKHR(display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
++        close(prime.fd);
++        if (!image) goto fail;
++        glBindTexture(GL_TEXTURE_2D, p->textures[i]);
++        glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, image);
++        eglDestroyImageKHR(display, image);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++        if (glGetError() != GL_NO_ERROR) goto fail;
++    }
++    return true;
++fail:
++    glDeleteTextures(2, p->textures);
++    planes_close(p);
++    return false;
++}
++
++static bool planes_next(struct video_planes *p, const void *token)
++{
++    uint32_t cmd[7] = {0x000656fe, p->resources[0], p->resources[1]};
++    memcpy(cmd + 3, token, 16);
++    struct drm_virtgpu_execbuffer submit = {
++        .flags = VIRTGPU_EXECBUF_FENCE_FD_OUT, .size = sizeof(cmd),
++        .command = (uintptr_t)cmd, .bo_handles = (uintptr_t)p->handles, .num_bo_handles = 2,
++        .fence_fd = -1
++    };
++    if (ioctl(p->fd, DRM_IOCTL_VIRTGPU_EXECBUFFER, &submit))
++        return false;
++    struct pollfd fence = {.fd = submit.fence_fd, .events = POLLIN};
++    int n = poll(&fence, 1, 100);
++    close(submit.fence_fd);
++    return n == 1 && fence.revents == POLLIN;
++}

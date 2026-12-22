@@ -273,7 +273,7 @@ install -m755 gamut "$HOME/.local/bin/gamut.next"
 mv "$HOME/.local/bin/gamut.next" "$HOME/.local/bin/gamut"
 ```
 
-Sign out and back in. The first selection can take several seconds to populate the cache. Remove the local `video-cache.py` and restart GAMUT to disable the client. The cached file can be deleted while GAMUT is stopped.
+Sign out and back in. With ANGLE and the matching Mac helper, GAMUT imports two VirtIO-GPU DMA-BUFs and samples NV12 directly. Building this client requires libdrm headers. Older hosts may take several seconds to populate the cache. Remove the local `video-cache.py` and restart GAMUT to disable the client. The cached file can be deleted while GAMUT is stopped.
 
 ## Video frame synchronization
 

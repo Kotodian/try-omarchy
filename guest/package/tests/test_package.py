@@ -100,6 +100,10 @@ class NiriSession(unittest.TestCase):
             with mock.patch.object(Path, "is_mount", return_value=True), \
                  mock.patch("shutil.disk_usage", return_value=SimpleNamespace(free=5 << 30)), \
                  mock.patch("time.sleep", side_effect=deliver):
+                build(source, surface=True)
+                self.assertEqual((root / ".try-surface.request").read_bytes(), payload)
+                self.assertFalse((root / ".try-video.request").exists())
+                self.assertFalse((cache / "video.nv12").exists())
                 build(source)
                 self.assertEqual((cache / "video.nv12").read_bytes(), frames)
                 self.assertFalse(reply.exists())

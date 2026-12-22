@@ -428,9 +428,192 @@
 +      }
        id<MTLBuffer> mtl_buffer = [mtl_heap newBufferWithLength:bytesPerRow * desc->height
                                                         options:mtl_heap.resourceOptions
+@@ -201,2 +209,98 @@
+    [mtl_texture release];
+ }
++
++#import <IOSurface/IOSurface.h>
++#include <servers/bootstrap.h>
++#import <objc/runtime.h>
++#include <stdatomic.h>
++
++static atomic_uint video_in_flight;
++static char surface_key;
++
++@interface TryVideoFrame : NSObject {
++@public
++   IOSurfaceRef surface;
++}
++@end
++
++@implementation TryVideoFrame
++- (void)dealloc
++{
++   IOSurfaceDecrementUseCount(surface);
++   CFRelease(surface);
++   atomic_fetch_sub(&video_in_flight, 1);
++   [super dealloc];
++}
++@end
++
++static mach_port_t video_port;
++
++void vrend_video_listen(void)
++{
++   char *name = getenv("TRY_VIDEO_PORT");
++   if (!name || video_port)
++      return;
++   mach_port_t task = mach_task_self();
++   if (mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &video_port))
++      return;
++   if (mach_port_insert_right(task, video_port, video_port, MACH_MSG_TYPE_MAKE_SEND) ||
++       bootstrap_register(bootstrap_port, name, video_port)) {
++      mach_port_destroy(task, video_port);
++      video_port = MACH_PORT_NULL;
++      return;
++   }
++   mach_port_limits_t limits = { .mpl_qlimit = 2 };
++   mach_port_set_attributes(task, video_port, MACH_PORT_LIMITS_INFO,
++                            (mach_port_info_t)&limits, MACH_PORT_LIMITS_INFO_COUNT);
++}
++
++bool vrend_video_next(unsigned width, unsigned height, const void *token, void **textures)
++{
++   if (!video_port || atomic_load(&video_in_flight) >= 8)
++      return false;
++   struct {
++      mach_msg_header_t header;
++      unsigned char token[16];
++      mach_msg_max_trailer_t trailer;
++   } msg;
++   if (mach_msg(&msg.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(msg),
++                video_port, 0, MACH_PORT_NULL))
++      return false;
++   if ((msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
++       msg.header.msgh_size != sizeof(msg.header) + 16 ||
++       memcmp(msg.token, token, 16)) {
++      mach_msg_destroy(&msg.header);
++      return false;
++   }
++   IOSurfaceRef surface = IOSurfaceLookupFromMachPort(msg.header.msgh_remote_port);
++   if (surface)
++      IOSurfaceIncrementUseCount(surface);
++   mach_msg_destroy(&msg.header);
++   if (!surface)
++      return false;
++   TryVideoFrame *frame = [TryVideoFrame new];
++   atomic_fetch_add(&video_in_flight, 1);
++   frame->surface = surface;
++   bool valid = IOSurfaceGetPixelFormat(surface) == '420v' &&
++                IOSurfaceGetPlaneCount(surface) == 2 &&
++                IOSurfaceGetWidth(surface) == width && IOSurfaceGetHeight(surface) == height;
++   if (valid) {
++      id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
++      for (int i = 0; i < 2; i++) {
++         MTLTextureDescriptor *desc = [[MTLTextureDescriptor alloc] init];
++         desc.pixelFormat = i ? MTLPixelFormatRG8Unorm : MTLPixelFormatR8Unorm;
++         desc.width = width >> i;
++         desc.height = height >> i;
++         desc.storageMode = MTLStorageModeShared;
++         desc.usage = MTLTextureUsageShaderRead;
++         textures[i] = [gpu newTextureWithDescriptor:desc iosurface:surface plane:i];
++         if (textures[i])
++            objc_setAssociatedObject((id)textures[i], &surface_key, frame, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++         [desc release];
++      }
++      [gpu release];
++      valid = textures[0] && textures[1];
++   }
++   [frame release];
++   return valid;
++}
 --- a/src/vrend/vrend_renderer.c
 +++ b/src/vrend/vrend_renderer.c
-@@ -14106,7 +14106,9 @@
+@@ -7777,4 +7777,8 @@
+       virgl_info("gl_version %d - es profile enabled\n", gl_ver);
+       vrend_state.use_gles = true;
++#if defined(ENABLE_METAL) && defined(HAVE_EPOXY_EGL_H)
++      extern void vrend_video_listen(void);
++      vrend_video_listen();
++#endif
+       /* for now, makes the rest of the code use the most GLES 3.x like path */
+       vrend_state.use_core_profile = true;
+@@ -8846,4 +8850,63 @@
+ }
+ 
++
++#if defined(ENABLE_METAL) && defined(HAVE_EPOXY_EGL_H)
++static bool video_plane_resource(const struct pipe_resource *pr)
++{
++   return pr->bind == (VIRGL_BIND_SAMPLER_VIEW | VIRGL_BIND_LINEAR | VIRGL_BIND_SHARED) &&
++          pr->target == PIPE_TEXTURE_2D && !pr->last_level && !pr->nr_samples &&
++          pr->depth0 == 1 && pr->array_size == 1 &&
++          (pr->format == VIRGL_FORMAT_R8_UNORM || pr->format == VIRGL_FORMAT_R8G8_UNORM);
++}
++
++void vrend_video_bind(struct vrend_context *ctx, const uint32_t *args)
++{
++   extern bool vrend_video_next(unsigned, unsigned, const void *, void **);
++   struct vrend_resource *planes[2];
++   MTLTexture_id textures[2] = { NULL, NULL };
++   void *images[2] = { NULL, NULL };
++   if (!vrend_state.use_gles || !egl || !has_feature(feat_egl_image))
++      return;
++   for (int i = 0; i < 2; i++) {
++      planes[i] = vrend_renderer_ctx_res_lookup(ctx, args[i]);
++      if (!planes[i] || !video_plane_resource(&planes[i]->base) ||
++          planes[i]->base.format != (i ? VIRGL_FORMAT_R8G8_UNORM : VIRGL_FORMAT_R8_UNORM) ||
++          !planes[i]->gl_id || planes[i]->target != GL_TEXTURE_2D ||
++          has_bit(planes[i]->storage_bits, VREND_STORAGE_GL_IMMUTABLE))
++         return;
++   }
++   unsigned w = planes[0]->base.width0, h = planes[0]->base.height0;
++   if (w != 2u * planes[1]->base.width0 || h != 2u * planes[1]->base.height0 ||
++       !vrend_video_next(w, h, args + 2, textures))
++      goto done;
++   for (int i = 0; i < 2; i++) {
++      images[i] = virgl_egl_metal_image_from_texture(egl, textures[i]);
++      if (!images[i])
++         goto done;
++   }
++   GLint old;
++   glGetIntegerv(GL_TEXTURE_BINDING_2D, &old);
++   for (int i = 0; i < 2; i++) {
++      glBindTexture(GL_TEXTURE_2D, planes[i]->gl_id);
++      glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, images[i]);
++   }
++   glBindTexture(GL_TEXTURE_2D, old);
++   glFlush();
++   static unsigned last_width, last_height;
++   if ((w != last_width || h != last_height) && glGetError() == GL_NO_ERROR) {
++      virgl_info("VideoToolbox: bound %ux%u IOSurface to VirtIO-GPU NV12 planes\n", w, h);
++      last_width = w;
++      last_height = h;
++   }
++done:
++   for (int i = 0; i < 2; i++) {
++      if (images[i])
++         virgl_egl_image_destroy(egl, images[i]);
++      if (textures[i])
++         virgl_metal_release_texture(textures[i]);
++   }
++}
++#endif
++
+ static int vrend_resource_alloc_texture(struct vrend_resource *gr,
+                                         enum virgl_formats format,
+@@ -8855,5 +8918,9 @@
+    struct pipe_resource *pr = &gr->base;
+ 
+-   const bool format_can_texture_storage = has_feature(feat_texture_storage) &&
++   const bool format_can_texture_storage =
++#if defined(ENABLE_METAL) && defined(HAVE_EPOXY_EGL_H)
++        !(vrend_state.use_gles && video_plane_resource(pr)) &&
++#endif
++        has_feature(feat_texture_storage) &&
+         (pr->nr_samples <= 1 || has_feature(feat_storage_multisample)) &&
+         (tex_conv_table[format].flags & VIRGL_TEXTURE_CAN_TEXTURE_STORAGE);
+@@ -14106,7 +14173,9 @@
              return EINVAL;
           }
 -         if (args->plane_count > 1) {
@@ -443,3 +626,33 @@
 +            return EINVAL;
           }
           const struct vrend_metal_texture_description desc = {
+--- a/meson.build
++++ b/meson.build
+@@ -220,5 +220,5 @@
+ endif
+ 
+-metal_dep = dependency('appleframeworks', modules : ['Metal', 'CoreFoundation'], required: false)
++metal_dep = dependency('appleframeworks', modules : ['Metal', 'CoreFoundation', 'IOSurface', 'Foundation'], required: false)
+ if metal_dep.found()
+    conf_data.set('ENABLE_METAL', 1)
+--- a/src/vrend/vrend_decode.c
++++ b/src/vrend/vrend_decode.c
+@@ -2081,4 +2081,10 @@
+ 
+    const uint32_t *typed_buf = (const uint32_t *)buffer;
++#if defined(ENABLE_METAL) && defined(HAVE_EPOXY_EGL_H)
++   if (size == 7 * sizeof(uint32_t) && typed_buf[0] == 0x000656fe) {
++      vrend_video_bind(gdctx->grctx, typed_buf + 1);
++      return 0;
++   }
++#endif
+    const uint32_t buf_total = (uint32_t)(size / sizeof(uint32_t));
+    uint32_t buf_offset = 0;
+--- a/src/vrend/vrend_renderer.h
++++ b/src/vrend/vrend_renderer.h
+@@ -510,4 +510,5 @@
+                                      bool enable_storage);
+ 
++void vrend_video_bind(struct vrend_context *ctx, const uint32_t *args);
+ struct vrend_resource *vrend_renderer_ctx_res_lookup(struct vrend_context *ctx,
+                                                      int res_handle);

@@ -373,11 +373,14 @@ kosmickrisp:
 kosmickrisp-sources:
 	bash macos/build-kosmickrisp.sh --prepare-only
 
+VIDEO_CC := clang -O2 -fobjc-arc -Wno-deprecated-declarations -framework AVFoundation -framework VideoToolbox -framework CoreVideo -framework CoreMedia -framework CoreGraphics -framework Foundation -framework IOSurface
+
 .PHONY: video-decoder
 video-decoder:
 	@mkdir -p .build/video
-	clang -O2 -fobjc-arc -Wno-deprecated-declarations -framework AVFoundation -framework VideoToolbox -framework CoreVideo -framework CoreMedia -framework CoreGraphics -framework Foundation macos/video/decode.m -o .build/video/omarchy-video
+	$(VIDEO_CC) macos/video/decode.m -o .build/video/omarchy-video
 
 .PHONY: test-video-decoder
 test-video-decoder: video-decoder
+	$(VIDEO_CC) macos/Tests/video-surface.m -o .build/video/test-surface
 	bash macos/Tests/video-decoder.test.sh

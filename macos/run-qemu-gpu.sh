@@ -371,6 +371,7 @@ host_options+=" tryomarchy.timezone=$host_timezone"
 
 # One optional Mac folder for the guest. The app validates the selection
 # first; re-check so a stray environment value can never export an unsafe tree.
+unset TRY_VIDEO_PORT
 shared_folder=${OMARCHY_QEMU_GPU_SHARED_FOLDER:-}
 if [[ -n $shared_folder ]]; then
   [[ $shared_folder == /* && $shared_folder != *$'\n'* && $shared_folder != *$'\r'* && $shared_folder != *,* ]] ||
@@ -397,6 +398,10 @@ if [[ -n $shared_folder ]]; then
   name_encoded=$(printf '%s' "$shared_folder_name" | base64 | tr '+/' '-_' | tr -d '=\n')
   [[ $name_encoded =~ ^[A-Za-z0-9_-]+$ ]] || fail "cannot encode the shared folder name"
   host_options+=" omarchy.shared_folder_name=$name_encoded"
+  if [[ $display_gl == es && -f $resources_dir/video-wallpaper-enabled && -x $resources_dir/../MacOS/omarchy-video ]]; then
+    export TRY_VIDEO_PORT="dev.tryomarchy.video.$(uuidgen)"
+    host_options+=" tryomarchy.surface=1"
+  fi
 fi
 
 credential() { # name value

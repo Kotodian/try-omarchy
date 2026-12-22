@@ -321,6 +321,15 @@ output=$(launch)
 assert_contains "$output" "romfile=,blob=on,hostmem=2G,venus=on"
 assert_contains "$output" "gl=es"
 assert_contains "$output" "tryomarchy.angle=1"
+assert_not_contains "$output" "tryomarchy.surface=1"
+mkdir -p "$test_root/Video"
+touch "$resources/video-wallpaper-enabled" "$app/Contents/MacOS/omarchy-video"
+chmod 755 "$app/Contents/MacOS/omarchy-video"
+launch_env=(OMARCHY_QEMU_GPU_SHARED_FOLDER="$test_root/Video")
+assert_contains "$(launch)" "tryomarchy.surface=1"
+assert_not_contains "$(OMARCHY_QEMU_GPU_VENUS=0 launch)" "tryomarchy.surface=1"
+launch_env=()
+rm "$resources/video-wallpaper-enabled" "$app/Contents/MacOS/omarchy-video"
 output=$(OMARCHY_QEMU_GPU_VENUS=0 launch)
 assert_not_contains "$output" "venus=on"
 assert_contains "$output" "gl=on"

@@ -6,6 +6,8 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <servers/bootstrap.h>
+#import <IOSurface/IOSurface.h>
 
 enum { MaxFrames = 900, HeaderSize = 8192 };
 static const uint64_t MaxBytes = 2ull << 30;
@@ -27,7 +29,97 @@ static bool writePlane(int fd, CVPixelBufferRef image, int plane, size_t width, 
     return true;
 }
 
-static int decode(NSURL *url, int fd) {
+static volatile sig_atomic_t stopping;
+
+static void stopStream(int sig) {
+    stopping = 1;
+}
+
+typedef struct {
+    mach_port_t port;
+    uint8_t digest[32];
+    bool announced;
+    double first;
+    double last;
+    double start;
+    unsigned queued;
+    struct { CVPixelBufferRef image; double pts; } frames[5];
+} Stream;
+
+static bool sendSurface(Stream *stream, CVPixelBufferRef pixel, double pts) {
+    IOSurfaceRef surface = CVPixelBufferGetIOSurface(pixel);
+    if (!surface || IOSurfaceGetPixelFormat(surface) != '420v' || stopping)
+        return false;
+    if (!stream->announced) {
+        uint32_t info[] = {0x31534656, (uint32_t)IOSurfaceGetWidth(surface),
+                           (uint32_t)IOSurfaceGetHeight(surface)};
+        if ((info[1] | info[2]) & 1)
+            return false;
+        const char *tmp = ".try-surface.partial";
+        unlink(tmp);
+        int fd = open(tmp, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+        if (fd < 0)
+            return false;
+        bool ok = write(fd, info, sizeof(info)) == sizeof(info) && write(fd, stream->digest, 32) == 32;
+        close(fd);
+        if (!ok || rename(tmp, ".try-surface.reply"))
+            return false;
+        fprintf(stderr, "[wallpaper] VideoToolbox hardware=1 IOSurface %ux%u\n", info[1], info[2]);
+        stream->announced = true;
+    }
+    double now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
+    if (!stream->start) {
+        stream->start = now;
+        stream->first = pts;
+    } else if (pts < stream->last) {
+        return false;
+    }
+    stream->last = pts;
+    double delay = stream->start + pts - stream->first - now;
+    if (delay > 1)
+        return false;
+    if (delay > 0)
+        usleep(delay * 1e6);
+    if (delay < -0.1)
+        stream->start -= delay;
+    struct {
+        mach_msg_header_t header;
+        uint8_t token[16];
+    } msg = { .header = {
+        .msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_COPY_SEND),
+        .msgh_remote_port = stream->port,
+        .msgh_local_port = IOSurfaceCreateMachPort(surface)
+    }};
+    memcpy(msg.token, stream->digest, 16);
+    mach_msg_return_t result;
+    do {
+        alarm(45);
+        result = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(msg), 0,
+                          MACH_PORT_NULL, 500, MACH_PORT_NULL);
+    } while (result == MACH_SEND_TIMED_OUT && !stopping && getppid() != 1);
+    mach_port_deallocate(mach_task_self(), msg.header.msgh_local_port);
+    return result == MACH_MSG_SUCCESS && !stopping && getppid() != 1;
+}
+
+static bool presentFirst(Stream *stream) {
+    bool ok = sendSurface(stream, stream->frames[0].image, stream->frames[0].pts);
+    CVPixelBufferRelease(stream->frames[0].image);
+    memmove(stream->frames, stream->frames + 1, --stream->queued * sizeof(stream->frames[0]));
+    return ok;
+}
+
+static bool queueSurface(Stream *stream, CVPixelBufferRef pixel, double pts) {
+    unsigned i = stream->queued++;
+    while (i && stream->frames[i - 1].pts > pts) {
+        stream->frames[i] = stream->frames[i - 1];
+        i--;
+    }
+    stream->frames[i].image = CVPixelBufferRetain(pixel);
+    stream->frames[i].pts = pts;
+    return stream->queued < 5 || presentFirst(stream);
+}
+
+static int decode(NSURL *url, int fd, Stream *stream) {
     NSDictionary *opts = @{
         AVURLAssetReferenceRestrictionsKey : @(AVAssetReferenceRestrictionForbidAll),
         AVURLAssetAllowsCellularAccessKey : @NO
@@ -50,7 +142,7 @@ static int decode(NSURL *url, int fd) {
         return 1;
     double scale = fmin(1, sqrt(2560.0 * 1440 / (size.width * size.height)));
     size_t w = (int)(size.width * scale) & ~1, h = (int)(size.height * scale) & ~1;
-    if (!w || !h || w * h * 1.5 * duration * track.nominalFrameRate > MaxBytes)
+    if (!w || !h || (!stream && w * h * 1.5 * duration * track.nominalFrameRate > MaxBytes))
         return 1;
     AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:NULL];
     AVAssetReaderTrackOutput *out = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track
@@ -64,7 +156,9 @@ static int decode(NSURL *url, int fd) {
         @{(__bridge NSString *)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder : @YES};
     NSDictionary *pixels = @{
         (__bridge NSString *)
-        kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+        kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+        (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{},
+        (__bridge NSString *)kCVPixelBufferMetalCompatibilityKey : @YES
     };
     VTDecompressionSessionRef session = NULL;
     if (VTDecompressionSessionCreate(NULL, desc, (__bridge CFDictionaryRef)config,
@@ -77,17 +171,17 @@ static int decode(NSURL *url, int fd) {
         return 2;
     VTPixelTransferSessionRef transfer = NULL;
     CVPixelBufferRef scaled = NULL;
-    if (VTPixelTransferSessionCreate(NULL, &transfer) ||
+    if (!stream && (VTPixelTransferSessionCreate(NULL, &transfer) ||
         CVPixelBufferCreate(
             NULL, w, h, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
             (__bridge CFDictionaryRef)
                 @{(__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{}},
-            &scaled))
+            &scaled)))
         return 3;
     __block Header header = {
         .magic = 0x3156544f, .width = w, .height = h, .duration = llround(duration * 1e6)};
     __block bool failed = false;
-    if (lseek(fd, HeaderSize, SEEK_SET) != HeaderSize)
+    if (!stream && lseek(fd, HeaderSize, SEEK_SET) != HeaderSize)
         return 3;
     unsigned submitted = 0;
     while (true) {
@@ -98,13 +192,23 @@ static int decode(NSURL *url, int fd) {
             CFRelease(sample);
             continue;
         }
-        if (++submitted > MaxFrames || submitted * w * h * 3 / 2 > MaxBytes ||
-            !CMFormatDescriptionEqual(desc, CMSampleBufferGetFormatDescription(sample)))
-            return 4;
+        if (++submitted > MaxFrames || (!stream && submitted * w * h * 3 / 2 > MaxBytes) ||
+            !CMFormatDescriptionEqual(desc, CMSampleBufferGetFormatDescription(sample))) {
+            CFRelease(sample);
+            failed = true;
+            break;
+        }
         OSStatus status = VTDecompressionSessionDecodeFrameWithOutputHandler(
             session, sample, 0, NULL,
             ^(OSStatus err, VTDecodeInfoFlags flags, CVImageBufferRef b, CMTime pts, CMTime span) {
               double t = CMTimeGetSeconds(pts);
+              if (stream) {
+                  if (failed || err || !b || !isfinite(t) || fabs(t) > 120 || !queueSurface(stream, b, t))
+                      failed = true;
+                  else
+                      header.count++;
+                  return;
+              }
               if (failed || err || !b || !isfinite(t) || fabs(t) > 120 || header.count >= MaxFrames ||
                   VTPixelTransferSessionTransferImage(transfer, b, scaled) ||
                   CVPixelBufferLockBaseAddress(scaled, kCVPixelBufferLock_ReadOnly)) {
@@ -117,14 +221,26 @@ static int decode(NSURL *url, int fd) {
               header.pts[header.count++] = llround((t + 120) * 1e6);
             });
         CFRelease(sample);
-        if (status)
-            return 4;
+        if (status || failed) {
+            failed = true;
+            break;
+        }
     }
     VTDecompressionSessionFinishDelayedFrames(session);
     VTDecompressionSessionWaitForAsynchronousFrames(session);
     VTDecompressionSessionInvalidate(session);
+    CFRelease(session);
+    if (hardware) CFRelease(hardware);
+    if (scaled) CFRelease(scaled);
+    if (transfer) CFRelease(transfer);
     if (failed || !submitted || submitted != header.count || reader.status != AVAssetReaderStatusCompleted)
         return 5;
+    if (stream) {
+        while (stream->queued)
+            if (!presentFirst(stream))
+                return 5;
+        return 0;
+    }
     uint64_t first = header.pts[0], last = first;
     for (unsigned i = 1; i < header.count; i++) {
         if (header.pts[i] < first)
@@ -146,12 +262,12 @@ static int decode(NSURL *url, int fd) {
     return 0;
 }
 
-static int convert(void) {
+static int convert(bool live) {
     @autoreleasepool {
         struct stat st;
         struct statfs fs;
         if (fstat(0, &st) || !S_ISREG(st.st_mode) || st.st_size < 32 || st.st_size > (128 << 20) ||
-            fstatfs(1, &fs) || fs.f_bavail * fs.f_bsize < 4ull << 30)
+            (!live && (fstatfs(1, &fs) || fs.f_bavail * fs.f_bsize < 4ull << 30)))
             return 1;
         NSMutableData *data = [NSMutableData dataWithLength:st.st_size];
         if (pread(0, data.mutableBytes, st.st_size, 0) != st.st_size)
@@ -165,7 +281,29 @@ static int convert(void) {
             return 1;
         uint8_t hash[CC_SHA256_DIGEST_LENGTH];
         CC_SHA256(data.bytes, (CC_LONG)data.length, hash);
-        int result = decode(url, 1);
+        int result = 1;
+        if (live) {
+            alarm(45);
+            Stream stream = {0};
+            memcpy(stream.digest, hash, 32);
+            signal(SIGTERM, stopStream);
+            char *name = getenv("TRY_VIDEO_PORT");
+            if (name && !bootstrap_look_up(bootstrap_port, name, &stream.port)) {
+                while (!stopping && getppid() != 1) {
+                    @autoreleasepool {
+                        stream.start = 0;
+                        if (decode(url, -1, &stream))
+                            break;
+                    }
+                }
+                while (stream.queued)
+                    CVPixelBufferRelease(stream.frames[--stream.queued].image);
+                mach_port_deallocate(mach_task_self(), stream.port);
+            }
+            unlink(".try-surface.reply");
+        } else {
+            result = decode(url, 1, NULL);
+        }
         if (!result && pwrite(1, hash, sizeof(hash), 8000) != sizeof(hash))
             result = 7;
         [[NSFileManager defaultManager] removeItemAtURL:url error:NULL];
@@ -179,9 +317,37 @@ static int serve(const char *directory, const char *program) {
     const char *request = ".try-video.request";
     const char *reply = ".try-video.reply";
     const char *partial = ".try-video.partial";
+    pid_t worker = 0;
     time_t last = 0;
     while (getppid() != 1) {
         sleep(1);
+        if (worker && waitpid(worker, NULL, WNOHANG) == worker) {
+            worker = 0;
+            unlink(".try-surface.reply");
+        }
+        if (getenv("TRY_VIDEO_PORT")) {
+            const char *live = ".try-surface.request";
+            int source = open(live, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+            if (source >= 0) {
+                struct stat info;
+                if (!unlink(live) && !fstat(source, &info) && S_ISREG(info.st_mode) &&
+                    !info.st_nlink && info.st_uid == getuid() && info.st_size >= 32 && info.st_size <= (128 << 20)) {
+                    if (worker) {
+                        kill(worker, SIGTERM);
+                        waitpid(worker, NULL, 0);
+                    }
+                    worker = fork();
+                    if (!worker) {
+                        if (dup2(source, 0) < 0) _exit(1);
+                        close(source);
+                        execl(program, program, "--surface", NULL);
+                        _exit(1);
+                    }
+                    if (worker < 0) worker = 0;
+                }
+                close(source);
+            }
+        }
         if (last && time(NULL) - last > 90) {
             unlink(reply);
             last = 0;
@@ -223,10 +389,12 @@ static int serve(const char *directory, const char *program) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--surface"))
+        return getenv("TRY_VIDEO_PORT") ? convert(true) : 1;
     if (argc == 2 && argv[0][0] == '/')
         return serve(argv[1], argv[0]);
     if (argc != 1)
         return 1;
     alarm(45);
-    return convert();
+    return convert(false);
 }

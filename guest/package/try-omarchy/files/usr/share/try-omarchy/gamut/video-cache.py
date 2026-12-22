@@ -13,7 +13,7 @@ cache = Path.home() / ".cache/material-shell"
 reply = share / ".try-video.reply"
 
 
-def build(source):
+def build(source, surface=False):
     if not share.is_mount() or not 32 <= source.stat().st_size <= 128 << 20:
         return
     cache.mkdir(parents=True, exist_ok=True)
@@ -27,6 +27,10 @@ def build(source):
         target = cache / "video.nv12"
         with tempfile.NamedTemporaryFile(dir=share, delete=False) as request:
             request.write(data)
+        if surface:
+            (share / ".try-surface.reply").unlink(missing_ok=True)
+            os.replace(request.name, share / ".try-surface.request")
+            return
         incoming = share / ".try-video.request"
         os.replace(request.name, incoming)
         for _ in range(240):
@@ -58,4 +62,4 @@ def build(source):
 
 
 if __name__ == "__main__":
-    build(Path(sys.argv[1]))
+    build(Path(sys.argv[1]), sys.argv[2:] == ["--surface"])
