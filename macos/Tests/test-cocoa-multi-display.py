@@ -214,6 +214,12 @@ int main(void)
             )
             subprocess.run([str(binary)], check=True)
 
+    def test_video_pool_keeps_leases_separate_from_cached_images(self) -> None:
+        code = PATCH.with_name("virgl-venus-metal.patch").read_text()
+        for token in ("wall_pool[16]", "IOSurfaceGetID(surface)", "vrend_video_release(y, uv, signal)",
+                      "vrend_video_retain(ctx->wall_lease)", "IOSurfaceDecrementUseCount(surface)"):
+            self.assertIn(token, code)
+
     def test_primary_scanout_uses_metal_completion_and_display_release(self) -> None:
         patch = PATCH.with_name("qemu-cocoa-iosurface.patch")
         builder = BUILDER.read_text()
@@ -228,7 +234,11 @@ int main(void)
         self.assertIn("NSWindowDidChangeOcclusionStateNotification", code)
         self.assertIn("!cocoa_scanout_hidden(head)", code)
         self.assertIn("qatomic_xchg(&head->redraw_on_resume, false)", code)
-        self.assertIn("qemu_console_hw_gl_block(head->dcl.con, false)", code)
+        self.assertIn("qemu_console_scanout_wait(head->dcl.con, false)", code)
+        for token in ("g_hash_table_lookup(g->independent_contexts", "res->scanout_capable",
+                      "hdr.type != VIRTIO_GPU_CMD_SUBMIT_3D", "cs.hdr.ctx_id != cmd->cmd_hdr.ctx_id",
+                      "notify_set_state(token, hidden)", "notify_post(name)"):
+            self.assertIn(token, code)
         for sync in ("glFinish(", "eglClientWaitSync", "IOSurfaceLock", "glReadPixels"):
             self.assertNotIn(sync, code)
 

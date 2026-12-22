@@ -32,7 +32,7 @@ class NiriSession(unittest.TestCase):
         patch = (FILES / "usr/share/try-omarchy/gamut/video.patch").read_text()
         for token in ("DRM_FORMAT_NV12", "wl_buffer_add_listener", "g_unix_fd_add",
                       "wl_surface_attach", "eglWaitSyncKHR", "VIRTGPU_EXECBUF_FENCE_FD_IN",
-                      "size == 44 || size == 48", "on_video_deadline"):
+                      "size == 44 || size == 48", "on_video_deadline", "on_frame_event", "dev.tryomarchy.video"):
             self.assertIn(token, patch)
         self.assertNotIn("+        glFinish();", patch)
         self.assertNotIn("poll(&fence", patch)

@@ -5,7 +5,10 @@
 
 int main(void) {
     @autoreleasepool {
-        Stream stream = {.period = 33333};
+        int events[2];
+        assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, events));
+        setenv("TRY_VIDEO_SOCKET", "test", 1);
+        Stream stream = {.period = 33333, .visibility = -1, .events = events[0]};
         mach_port_t task = mach_task_self();
         assert(!mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &stream.port));
         assert(!mach_port_insert_right(task, stream.port, stream.port, MACH_MSG_TYPE_MAKE_SEND));
@@ -15,6 +18,10 @@ int main(void) {
                                     (__bridge CFDictionaryRef)properties, &image));
         memset(stream.digest, 0x27, sizeof(stream.digest));
         assert(sendSurface(&stream, image, 0));
+        char event;
+        assert(recv(events[1], &event, 1, MSG_DONTWAIT) == 1 && event == 'F');
+        close(events[0]);
+        close(events[1]);
         struct {
             mach_msg_header_t header;
             uint8_t digest[16];

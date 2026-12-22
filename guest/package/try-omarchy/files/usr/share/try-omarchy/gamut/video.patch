@@ -323,14 +323,16 @@
 +#include "try_direct.h"
  
  #define WALL_DAEMON_APP_ID	MS_APP_ID ".wallpaper"
-@@ -42,4 +47,6 @@
+@@ -42,4 +47,8 @@
  /* 单台物理显示器独占的 Layer-Shell 窗口与 OpenGL 渲染上下文状态 */
  struct wall_mon_view {
 +    struct direct_video direct;
-+    guint frame_timer;
++    guint frame_timer, events;
++    bool notified, paused;
++    int event_fd;
  	struct wall_daemon_state	*st;
  	GdkMonitor			*mon;
-@@ -63,4 +70,8 @@
+@@ -63,4 +72,8 @@
  /* 动态壁纸守护进程全局状态：通过 load_gen 代际号自动丢弃过时的后台加载任务 */
  struct wall_daemon_state {
 +	bool idle, occupied, overview;
@@ -339,7 +341,7 @@
 +	struct ext_idle_notification_v1 *notification;
  	GtkApplication			*app;
  	GSocketService			*ipc_svc;
-@@ -82,4 +93,117 @@
+@@ -82,4 +95,117 @@
  };
  
 +static gboolean on_mon_tick(GtkWidget *w, GdkFrameClock *clk, gpointer data);
@@ -457,13 +459,13 @@
 +
  struct scene_prep_job {
  	struct wall_daemon_state	*st;
-@@ -207,4 +331,5 @@
+@@ -207,4 +333,5 @@
  	guint i;
  
 +	wake_views(st);
  	ms_config_load(&st->cfg);
  	ms_wall_ensure_steam_we(&st->cfg, NULL);
-@@ -392,5 +517,7 @@
+@@ -392,5 +519,7 @@
  	}
  
 -	if (st->video) {
@@ -472,7 +474,7 @@
 +    if (st->video) {
  		ms_we_video_render(st->video, &mv->vid_gl, w, h);
  	} else if (mv->scene) {
-@@ -409,4 +536,13 @@
+@@ -409,4 +538,44 @@
  }
  
 +static gboolean on_video_deadline(gpointer data)
@@ -484,9 +486,40 @@
 +    return G_SOURCE_REMOVE;
 +}
 +
++static gboolean on_frame_event(gint fd, GIOCondition condition, gpointer data)
++{
++    struct wall_mon_view *mv = data;
++    char events[64];
++    ssize_t n = read(fd, events, sizeof(events));
++    if (n <= 0 || (condition & (G_IO_HUP | G_IO_ERR))) {
++        if (n < 0 && errno == EAGAIN && condition == G_IO_IN) return G_SOURCE_CONTINUE;
++        close(fd);
++        mv->events = 0;
++        if (!mv->frame_timer && !mv->tick_id)
++            mv->frame_timer = g_timeout_add(150, on_video_deadline, mv);
++        mv->paused = false;
++        return G_SOURCE_REMOVE;
++    } else {
++        for (ssize_t i = 0; i < n; ++i) {
++            if (events[i] == 'H') mv->paused = true;
++            if (events[i] == 'V' || events[i] == 'F') mv->paused = false;
++        }
++    }
++    if (mv->frame_timer) {
++        g_source_remove(mv->frame_timer);
++        mv->frame_timer = 0;
++    }
++    if (!mv->tick_id && !mv->paused) {
++        mv->notified = mv->events != 0;
++        on_video_deadline(mv);
++        mv->notified = false;
++    }
++    return mv->events ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
++}
++
  static gboolean on_mon_tick(GtkWidget *w, GdkFrameClock *clk, gpointer data)
  {
-@@ -420,4 +556,9 @@
+@@ -420,4 +589,9 @@
  
  	promote_pending_video_if_ready(st);
 +	if (st->video && !st->pending_video && (mv->vid_gl.last_seq >> 63) &&
@@ -496,33 +529,42 @@
 +	}
  
  	/* 锁定 Wayland 合成器 VSync 呈现时间戳，消除动画步长抖动 */
-@@ -436,6 +577,14 @@
+@@ -436,6 +610,22 @@
  
  	if (st->video) {
 -		if (ms_we_video_has_new_frame(st->video, mv->vid_gl.last_seq))
 -			gtk_gl_area_queue_render(GTK_GL_AREA(mv->gl_area));
-+		if (ms_we_video_has_new_frame(st->video, mv->vid_gl.last_seq) &&
++		if ((mv->notified || ms_we_video_has_new_frame(st->video, mv->vid_gl.last_seq)) &&
 +            !direct_present(&mv->direct, st->video, GTK_WINDOW(mv->win), &mv->vid_gl.last_seq))
 +            gtk_gl_area_queue_render(GTK_GL_AREA(mv->gl_area));
 +        unsigned period = ms_video_period(st->video);
 +        if (period && mv->direct.surface && !st->pending_video) {
++            if (!mv->events) {
++                int fd = open("/dev/virtio-ports/dev.tryomarchy.video", O_RDONLY | O_CLOEXEC | O_NONBLOCK);
++                if (fd >= 0) {
++                    mv->event_fd = fd;
++                    mv->events = g_unix_fd_add(fd, G_IO_IN | G_IO_HUP | G_IO_ERR, on_frame_event, mv);
++                    g_message("VideoToolbox frame events connected");
++                }
++            }
 +            gint64 remaining = period - g_get_monotonic_time() % period;
-+            mv->frame_timer = g_timeout_add((remaining + 999) / 1000, on_video_deadline, mv);
++            mv->frame_timer = g_timeout_add(mv->events ? 500 : (remaining + 999) / 1000, on_video_deadline, mv);
 +            mv->tick_id = 0;
 +            return G_SOURCE_REMOVE;
 +        }
  	} else if (mv->pending_prep || mv->clear_scene || mv->release_vid_gl) {
  		gtk_gl_area_queue_render(GTK_GL_AREA(mv->gl_area));
-@@ -464,5 +613,7 @@
+@@ -464,5 +654,8 @@
  	if (!mv)
  		return;
 -	if (mv->tick_id && mv->gl_area) {
 +	if (mv->frame_timer) g_source_remove(mv->frame_timer);
++    if (mv->events) { g_source_remove(mv->events); close(mv->event_fd); }
 +    direct_close(&mv->direct);
 +    if (mv->tick_id && mv->gl_area) {
  		gtk_widget_remove_tick_callback(mv->gl_area, mv->tick_id);
  		mv->tick_id = 0;
-@@ -516,6 +667,9 @@
+@@ -516,6 +709,9 @@
  
  	mv->gl_area = gtk_gl_area_new();
 -	gtk_gl_area_set_allowed_apis(GTK_GL_AREA(mv->gl_area), GDK_GL_API_GL);
@@ -534,7 +576,7 @@
 +	gtk_gl_area_set_required_version(GTK_GL_AREA(mv->gl_area), 3, es ? 0 : 3);
  	gtk_gl_area_set_has_depth_buffer(GTK_GL_AREA(mv->gl_area), FALSE);
  	gtk_gl_area_set_auto_render(GTK_GL_AREA(mv->gl_area), FALSE);
-@@ -691,4 +845,8 @@
+@@ -691,4 +887,8 @@
  		return;
  	st->cleaned_up = true;
 +	if (st->focus_watch) g_source_remove(st->focus_watch);
@@ -543,7 +585,7 @@
 +    if (st->registry) wl_registry_destroy(st->registry);
  	if (st->guard)
  		g_atomic_int_set(&st->guard->alive, 0);
-@@ -748,4 +906,5 @@
+@@ -748,4 +948,5 @@
  	disp = gdk_display_get_default();
  	if (disp) {
 +		watch_activity(st, disp);

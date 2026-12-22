@@ -1,3 +1,92 @@
+--- a/ui/console-priv.h
++++ b/ui/console-priv.h
+@@ -18,6 +18,7 @@
+     DisplayScanout scanout;
+     DisplayGLCtx *gl;
+     int gl_block;
++    unsigned scanout_wait;
+     QEMUTimer *gl_unblock_timer;
+     int window_id;
+     QemuUIInfo ui_info;
+--- a/ui/console.c
++++ b/ui/console.c
+@@ -1294,6 +1294,22 @@
+     return con && (QEMU_IS_GRAPHIC_CONSOLE(con) || QEMU_IS_FIXED_TEXT_CONSOLE(con));
+ }
+ 
++void qemu_console_scanout_wait(QemuConsole *con, bool block)
++{
++    if (block) {
++        con->scanout_wait++;
++    } else {
++        assert(con->scanout_wait);
++        con->scanout_wait--;
++    }
++    qemu_console_hw_gl_block(con, block);
++}
++
++bool qemu_console_waiting_for_scanout(QemuConsole *con)
++{
++    return con->gl_block == 1 && con->scanout_wait == 1;
++}
++
+ bool qemu_console_is_gl_blocked(QemuConsole *con)
+ {
+     assert(con != NULL);
+--- a/include/hw/virtio/virtio-gpu.h
++++ b/include/hw/virtio/virtio-gpu.h
+@@ -140,6 +140,7 @@
+     VirtQueue *vq;
+     struct virtio_gpu_ctrl_hdr cmd_hdr;
+     uint32_t error;
++    bool independent_submit;
+     bool finished;
+     QTAILQ_ENTRY(virtio_gpu_ctrl_command) next;
+ };
+@@ -187,6 +188,8 @@
+ struct VirtIOGPU {
+     VirtIOGPUBase parent_obj;
+ 
++    GHashTable *independent_contexts;
++    unsigned parallel_submits;
+     uint8_t scanout_vmstate_version;
+     uint64_t conf_max_hostmem;
+ 
+--- a/hw/display/virtio-gpu-gl.c
++++ b/hw/display/virtio-gpu-gl.c
+@@ -177,6 +177,7 @@
+     VirtIOGPU *g = VIRTIO_GPU(qdev);
+     VirtIOGPUGL *gl = VIRTIO_GPU_GL(qdev);
+ 
++    g_clear_pointer(&g->independent_contexts, g_hash_table_unref);
+     if (gl->renderer_state >= RS_INITED) {
+ #if VIRGL_VERSION_MAJOR >= 1
+         qemu_bh_delete(gl->cmdq_resume_bh);
+--- a/hw/display/virtio-gpu.c
++++ b/hw/display/virtio-gpu.c
+@@ -1131,8 +1131,21 @@
+     while (!QTAILQ_EMPTY(&g->cmdq)) {
+         cmd = QTAILQ_FIRST(&g->cmdq);
+ 
++        cmd->independent_submit = false;
+         if (g->parent_obj.renderer_blocked) {
+-            break;
++            struct virtio_gpu_ctrl_hdr hdr;
++            if (g->parent_obj.renderer_blocked != 1 || !g->independent_contexts ||
++                !qemu_console_waiting_for_scanout(g->parent_obj.scanout[0].con) ||
++                iov_to_buf(cmd->elem.out_sg, cmd->elem.out_num, 0, &hdr, sizeof(hdr)) != sizeof(hdr) ||
++                hdr.type != VIRTIO_GPU_CMD_SUBMIT_3D ||
++                !g_hash_table_lookup(g->independent_contexts, GUINT_TO_POINTER(hdr.ctx_id))) {
++                break;
++            }
++            cmd->cmd_hdr = hdr;
++            cmd->independent_submit = true;
++            if (++g->parallel_submits == 1 || g->parallel_submits % 1000 == 0) {
++                info_report("GPU submissions during scanout wait=%u", g->parallel_submits);
++            }
+         }
+ 
+         /* process command */
 --- a/meson.build
 +++ b/meson.build
 @@ -1221,7 +1221,7 @@
@@ -19,9 +108,60 @@
  } DisplayGLTexture;
  
  typedef DisplayGLTexture (*DisplayGLTextureBorrower)(uint32_t id);
+@@ -354,6 +355,8 @@
+ void qemu_console_hw_update_done(QemuConsole *con);
+ void qemu_console_hw_invalidate(QemuConsole *con);
+ void qemu_console_hw_text_update(QemuConsole *con, uint32_t *chardata);
++void qemu_console_scanout_wait(QemuConsole *con, bool block);
++bool qemu_console_waiting_for_scanout(QemuConsole *con);
+ void qemu_console_hw_gl_block(QemuConsole *con, bool block);
+ 
+ void qemu_console_early_init(void);
 --- a/hw/display/virtio-gpu-virgl.c
 +++ b/hw/display/virtio-gpu-virgl.c
-@@ -583,7 +583,13 @@
+@@ -47,6 +47,7 @@
+ struct virtio_gpu_virgl_resource {
+     struct virtio_gpu_simple_resource base;
+     MemoryRegion *mr;
++    bool scanout_capable;
+     void *map_fixed;
+ };
+ 
+@@ -384,6 +385,7 @@
+     }
+ 
+     res = g_new0(struct virtio_gpu_virgl_resource, 1);
++    res->scanout_capable = (c3d.bind & (1u << 18)) != 0;
+     res->base.width = c3d.width;
+     res->base.height = c3d.height;
+     res->base.format = c3d.format;
+@@ -489,6 +491,15 @@
+         name[i] = cc->debug_name[i] >= 0x20 && cc->debug_name[i] < 0x7f ?
+                   cc->debug_name[i] : '?';
+     }
++    if (cc->hdr.ctx_id) {
++        if (!g->independent_contexts) {
++            g->independent_contexts = g_hash_table_new(g_direct_hash, g_direct_equal);
++        }
++        if (g_hash_table_size(g->independent_contexts) < 4096 &&
++            !g_hash_table_contains(g->independent_contexts, GUINT_TO_POINTER(cc->hdr.ctx_id))) {
++            g_hash_table_add(g->independent_contexts, GUINT_TO_POINTER(cc->hdr.ctx_id));
++        }
++    }
+     name[length] = '\0';
+     qemu_console_gl_context_created(g->parent_obj.scanout[0].con, name);
+ }
+@@ -537,6 +548,9 @@
+     VIRTIO_GPU_FILL_CMD(cd);
+     trace_virtio_gpu_cmd_ctx_destroy(cd.hdr.ctx_id);
+ 
++    if (g->independent_contexts) {
++        g_hash_table_remove(g->independent_contexts, GUINT_TO_POINTER(cd.hdr.ctx_id));
++    }
+     virgl_renderer_context_destroy(cd.hdr.ctx_id);
+ }
+ 
+@@ -583,7 +597,13 @@
      ret = virgl_renderer_resource_get_info_ext(id, &ext);
  #endif
      info = ext.base;
@@ -35,18 +175,61 @@
  #else
      memset(&info, 0, sizeof(info));
      ret = virgl_renderer_resource_get_info(id, &info);
-@@ -1511,6 +1517,11 @@
+@@ -666,6 +686,10 @@
+     size_t s;
+ 
+     VIRTIO_GPU_FILL_CMD(cs);
++    if (cs.hdr.ctx_id != cmd->cmd_hdr.ctx_id || cs.hdr.type != cmd->cmd_hdr.type) {
++        cmd->error = VIRTIO_GPU_RESP_ERR_INVALID_PARAMETER;
++        return;
++    }
+     trace_virtio_gpu_cmd_ctx_submit(cs.hdr.ctx_id, cs.size);
+ 
+     if (cs.size > VIRTIO_GPU_MAX_CMD_SUBMIT_SIZE) {
+@@ -812,6 +836,12 @@
+     trace_virtio_gpu_cmd_ctx_res_attach(att_res.hdr.ctx_id,
+                                         att_res.resource_id);
+ 
++    struct virtio_gpu_virgl_resource *res =
++        virtio_gpu_virgl_find_resource(g, att_res.resource_id);
++    if (g->independent_contexts && (!res || res->scanout_capable) &&
++        g_hash_table_contains(g->independent_contexts, GUINT_TO_POINTER(att_res.hdr.ctx_id))) {
++        g_hash_table_insert(g->independent_contexts, GUINT_TO_POINTER(att_res.hdr.ctx_id), NULL);
++    }
+     virgl_renderer_ctx_attach_resource(att_res.hdr.ctx_id, att_res.resource_id);
+ }
+ 
+@@ -1091,7 +1121,9 @@
+     bool cmd_suspended = false;
+     int ret;
+ 
+-    VIRTIO_GPU_FILL_CMD(cmd->cmd_hdr);
++    if (!cmd->independent_submit) {
++        VIRTIO_GPU_FILL_CMD(cmd->cmd_hdr);
++    }
+ 
+     virgl_renderer_force_ctx_0();
+     switch (cmd->cmd_hdr.type) {
+@@ -1474,6 +1506,7 @@
+ {
+     struct virtio_gpu_simple_resource *res, *tmp;
+ 
++    g_clear_pointer(&g->independent_contexts, g_hash_table_unref);
+     /*
+      * Virgl blob resource unmapping can be suspended and
+      * deferred on unref, ensure that destruction is completed.
+@@ -1509,6 +1542,11 @@
+         flags |= VIRGL_RENDERER_ASYNC_FENCE_CB;
+         flags |= VIRGL_RENDERER_THREAD_SYNC;
  #endif
-     }
- #endif
++    }
++#endif
 +#if defined(__APPLE__) && defined(VIRGL_RENDERER_NATIVE_SHARE_TEXTURE)
 +    if (qemu_egl_display) {
 +        flags |= VIRGL_RENDERER_NATIVE_SHARE_TEXTURE;
-+    }
-+#endif
+     }
+ #endif
  #ifdef VIRGL_RENDERER_D3D11_SHARE_TEXTURE
-     if (qemu_egl_angle_d3d) {
-         flags |= VIRGL_RENDERER_D3D11_SHARE_TEXTURE;
 --- a/ui/cocoa.m
 +++ b/ui/cocoa.m
 @@ -68,6 +68,8 @@
@@ -71,7 +254,7 @@
      uint32_t gl_scanout_id;
      DisplayGLTextureBorrower gl_scanout_borrow;
  #endif
-@@ -4711,11 +4719,213 @@
+@@ -4711,11 +4719,222 @@
      head->gl_dirty = false;
  }
  
@@ -88,16 +271,25 @@
 +        head->gl_dirty = true;
 +        head->retry_at = qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 1000;
 +    }
-+    qemu_console_hw_gl_block(head->dcl.con, false);
++    qemu_console_scanout_wait(head->dcl.con, false);
 +}
 +
 +static void cocoa_scanout_layer(QemuCocoaHead *head, id surface, bool flip);
++
++#include <notify.h>
 +
 +static bool cocoa_scanout_hidden(QemuCocoaHead *head)
 +{
 +    bool hidden = !(head->window.occlusionState & NSWindowOcclusionStateVisible);
 +    if (hidden != qatomic_read(&head->occluded)) {
 +        qatomic_set(&head->occluded, hidden);
++        const char *name = getenv("TRY_VIDEO_PORT");
++        static int token = -1;
++        if (head == &heads[0] && name &&
++            (token >= 0 || !notify_register_check(name, &token))) {
++            notify_set_state(token, hidden);
++            notify_post(name);
++        }
 +        if (hidden) {
 +            cocoa_scanout_layer(head, nil, false);
 +        } else {
@@ -112,17 +304,17 @@
 +{
 +    if (previous && !cocoa_scanout_hidden(head) &&
 +        IOSurfaceIsInUse((IOSurfaceRef)previous)) {
-+        if (tries == 100) {
++        if (tries == 28) {
 +            info_report("Cocoa retire slow frame=%u visible=%d local=%d", head->direct_count,
 +                        !!(head->window.occlusionState & NSWindowOcclusionStateVisible),
 +                        IOSurfaceGetUseCount((IOSurfaceRef)previous));
 +            cocoa_scanout_layer(head, nil, false);
 +            qatomic_set(&head->direct_disabled, true);
 +        }
-+        unsigned delay = tries < 100 ? 1 : 16;
++        unsigned delay = tries < 4 ? 1 : tries < 28 ? 4 : 16;
 +        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC),
 +                       dispatch_get_main_queue(), ^{
-+            cocoa_scanout_retire(head, previous, MIN(tries + 1, 101u));
++            cocoa_scanout_retire(head, previous, MIN(tries + 1, 29u));
 +        });
 +        return;
 +    }
@@ -208,7 +400,7 @@
 +    }
 +    id surface = (id)tex.iosurface;
 +    bool flip = frame.y_0_top;
-+    qemu_console_hw_gl_block(head->dcl.con, true);
++    qemu_console_scanout_wait(head->dcl.con, true);
 +    head->gl_dirty = false;
 +    qatomic_set(&head->redraw_on_resume, false);
 +    head->direct_active = true;
@@ -252,7 +444,7 @@
 +    if (head->direct_active) {
 +        head->direct_active = false;
 +        head->last_present = 0;
-+        qemu_console_hw_gl_block(head->dcl.con, true);
++        qemu_console_scanout_wait(head->dcl.con, true);
 +        dispatch_async(dispatch_get_main_queue(), ^{
 +            id old = [head->direct_layer.contents retain];
 +            cocoa_scanout_layer(head, nil, false);
@@ -285,7 +477,7 @@
  
      if (head->gl_dirty) {
  
-@@ -4727,6 +4937,7 @@
+@@ -4727,6 +4946,7 @@
  
  #ifdef CONFIG_EGL
          if (egl_surface) {
@@ -293,7 +485,7 @@
              with_gl_view_ctx(^{
                  cocoa_gl_render(head);
                  eglSwapBuffers(qemu_egl_display, egl_surface);
-@@ -4747,6 +4958,8 @@
+@@ -4747,6 +4967,8 @@
  {
      QemuCocoaHead *head = cocoa_head_of(dcl);
  
@@ -302,7 +494,7 @@
      head->gl_scanout_borrow = NULL;
      head->gl_dirty = true;
  
-@@ -4761,6 +4974,11 @@
+@@ -4761,6 +4983,11 @@
  {
      QemuCocoaHead *head = cocoa_head_of(dcl);
  
@@ -314,7 +506,7 @@
      head->gl_scanout_id = backing_id;
      head->gl_scanout_borrow = backing_borrow;
      head->gl_dirty = true;
-@@ -4810,6 +5028,11 @@
+@@ -4810,6 +5037,11 @@
  {
      QemuCocoaHead *head = cocoa_head_of(dcl);
  
@@ -326,7 +518,7 @@
      head->gl_dirty = true;
  
      cocoa_gl_log("scanout flush head=%u region=%ux%u+%u+%u",
-@@ -5085,6 +5308,12 @@
+@@ -5085,6 +5317,12 @@
                  exit(1);
              }
              egl_surface = qemu_egl_init_surface(gl_view_ctx, [cocoaView layer]);

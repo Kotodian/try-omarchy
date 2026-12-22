@@ -371,7 +371,7 @@ host_options+=" tryomarchy.timezone=$host_timezone"
 
 # One optional Mac folder for the guest. The app validates the selection
 # first; re-check so a stray environment value can never export an unsafe tree.
-unset TRY_VIDEO_PORT
+unset TRY_VIDEO_PORT TRY_VIDEO_SOCKET
 shared_folder=${OMARCHY_QEMU_GPU_SHARED_FOLDER:-}
 if [[ -n $shared_folder ]]; then
   [[ $shared_folder == /* && $shared_folder != *$'\n'* && $shared_folder != *$'\r'* && $shared_folder != *,* ]] ||
@@ -901,6 +901,13 @@ qemu_args=(
 # The guest reports its display layout on dev.tryomarchy.display, and QEMU's
 # Cocoa display reads it to place the pointer (docs/multi-display.md).
 export TRYOMARCHY_DISPLAY_SOCKET=$display_socket
+if [[ -n ${TRY_VIDEO_PORT:-} ]]; then
+  export TRY_VIDEO_SOCKET="$socket_dir/video.sock"
+  qemu_args+=(
+    -chardev "socket,id=omarchy-video,path=$TRY_VIDEO_SOCKET,server=on,wait=off"
+    -device 'virtserialport,bus=omarchy-serial.0,nr=12,chardev=omarchy-video,name=dev.tryomarchy.video'
+  )
+fi
 if bridge_enabled settings; then
   qemu_args+=(
     -chardev "socket,id=omarchy-settings-bridge,path=$settings_socket,server=on,wait=off"

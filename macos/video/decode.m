@@ -2,6 +2,11 @@
 #include <CommonCrypto/CommonDigest.h>
 #import <VideoToolbox/VideoToolbox.h>
 #include <fcntl.h>
+#include <notify.h>
+#include <poll.h>
+#include <sys/event.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -36,6 +41,7 @@ static void stopStream(int sig) {
 }
 
 typedef struct {
+    int events, visibility, token;
     mach_port_t port;
     uint8_t digest[32];
     bool announced;
@@ -46,6 +52,51 @@ typedef struct {
     unsigned queued;
     struct { CVPixelBufferRef image; double pts; } frames[5];
 } Stream;
+
+static void frameEvent(Stream *s, char event) {
+    const char *path = getenv("TRY_VIDEO_SOCKET");
+    if (!path) return;
+    if (s->events < 0) {
+        struct sockaddr_un addr = {.sun_family = AF_UNIX};
+        if (strlcpy(addr.sun_path, path, sizeof(addr.sun_path)) >= sizeof(addr.sun_path)) return;
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0), one = 1;
+        if (fd < 0) return;
+        if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)) ||
+            fcntl(fd, F_SETFL, O_NONBLOCK) || connect(fd, (struct sockaddr *)&addr, sizeof(addr))) {
+            close(fd);
+            return;
+        }
+        s->events = fd;
+    }
+    if (send(s->events, &event, 1, 0) < 0 && errno != EAGAIN) {
+        close(s->events);
+        s->events = -1;
+    }
+}
+
+static bool visible(Stream *s) {
+    if (!s->announced || s->visibility < 0) return true;
+    uint64_t hidden = 0;
+    bool paused = false;
+    while (!stopping && getppid() != 1 &&
+           !notify_get_state(s->token, &hidden) && hidden) {
+        if (!paused) {
+            frameEvent(s, 'H');
+            fprintf(stderr, "[wallpaper] paused\n");
+            paused = true;
+        }
+        alarm(45);
+        struct pollfd fd = {.fd = s->visibility, .events = POLLIN};
+        uint32_t message;
+        if (poll(&fd, 1, 15000) > 0 && read(fd.fd, &message, sizeof(message)) <= 0) break;
+    }
+    if (paused) {
+        s->start = 0;
+        fprintf(stderr, "[wallpaper] resumed\n");
+        frameEvent(s, 'V');
+    }
+    return !stopping && getppid() != 1;
+}
 
 static bool sendSurface(Stream *stream, CVPixelBufferRef pixel, double pts) {
     IOSurfaceRef surface = CVPixelBufferGetIOSurface(pixel);
@@ -98,8 +149,9 @@ static bool sendSurface(Stream *stream, CVPixelBufferRef pixel, double pts) {
         alarm(45);
         result = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(msg), 0,
                           MACH_PORT_NULL, 500, MACH_PORT_NULL);
-    } while (result == MACH_SEND_TIMED_OUT && !stopping && getppid() != 1);
+    } while (result == MACH_SEND_TIMED_OUT && visible(stream));
     mach_port_deallocate(mach_task_self(), msg.header.msgh_local_port);
+    if (result == MACH_MSG_SUCCESS) frameEvent(stream, 'F');
     return result == MACH_MSG_SUCCESS && !stopping && getppid() != 1;
 }
 
@@ -148,14 +200,6 @@ static int decode(NSURL *url, int fd, Stream *stream) {
     size_t w = (int)(size.width * scale) & ~1, h = (int)(size.height * scale) & ~1;
     if (!w || !h || (!stream && w * h * 1.5 * duration * track.nominalFrameRate > MaxBytes))
         return 1;
-    AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:NULL];
-    AVAssetReaderTrackOutput *out = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track
-                                                                               outputSettings:nil];
-    if (![reader canAddOutput:out])
-        return 1;
-    [reader addOutput:out];
-    if (![reader startReading])
-        return 1;
     NSDictionary *config =
         @{(__bridge NSString *)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder : @YES};
     NSDictionary *pixels = @{
@@ -187,64 +231,83 @@ static int decode(NSURL *url, int fd, Stream *stream) {
     __block bool failed = false;
     if (!stream && lseek(fd, HeaderSize, SEEK_SET) != HeaderSize)
         return 3;
-    unsigned submitted = 0;
-    while (true) {
-        CMSampleBufferRef sample = [out copyNextSampleBuffer];
-        if (!sample)
-            break;
-        if (!CMSampleBufferGetNumSamples(sample)) {
-            CFRelease(sample);
-            continue;
+    unsigned loops = 0;
+    do {
+        @autoreleasepool {
+            AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:NULL];
+            AVAssetReaderTrackOutput *out = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track
+                                                                                       outputSettings:nil];
+            if (![reader canAddOutput:out])
+                { failed = true; break; }
+            [reader addOutput:out];
+            if (![reader startReading])
+                { failed = true; break; }
+            header.count = 0;
+            if (stream) stream->start = 0;
+            unsigned submitted = 0;
+            while (true) {
+                if (stream && !visible(stream)) break;
+                CMSampleBufferRef sample = [out copyNextSampleBuffer];
+                if (!sample)
+                    break;
+                if (!CMSampleBufferGetNumSamples(sample)) {
+                    CFRelease(sample);
+                    continue;
+                }
+                if (++submitted > MaxFrames || (!stream && submitted * w * h * 3 / 2 > MaxBytes) ||
+                    !CMFormatDescriptionEqual(desc, CMSampleBufferGetFormatDescription(sample))) {
+                    CFRelease(sample);
+                    failed = true;
+                    break;
+                }
+                OSStatus status = VTDecompressionSessionDecodeFrameWithOutputHandler(
+                    session, sample, 0, NULL,
+                    ^(OSStatus err, VTDecodeInfoFlags flags, CVImageBufferRef b, CMTime pts, CMTime span) {
+                      double t = CMTimeGetSeconds(pts);
+                      if (stream) {
+                          if (failed || err || !b || !isfinite(t) || fabs(t) > 120 || !queueSurface(stream, b, t))
+                              failed = true;
+                          else
+                              header.count++;
+                          return;
+                      }
+                      if (failed || err || !b || !isfinite(t) || fabs(t) > 120 || header.count >= MaxFrames ||
+                          VTPixelTransferSessionTransferImage(transfer, b, scaled) ||
+                          CVPixelBufferLockBaseAddress(scaled, kCVPixelBufferLock_ReadOnly)) {
+                          failed = true;
+                          return;
+                      }
+                      if (!writePlane(fd, scaled, 0, w, h) || !writePlane(fd, scaled, 1, w, h / 2))
+                          failed = true;
+                      CVPixelBufferUnlockBaseAddress(scaled, kCVPixelBufferLock_ReadOnly);
+                      header.pts[header.count++] = llround((t + 120) * 1e6);
+                    });
+                CFRelease(sample);
+                if (status || failed) {
+                    failed = true;
+                    break;
+                }
+            }
+            VTDecompressionSessionFinishDelayedFrames(session);
+            VTDecompressionSessionWaitForAsynchronousFrames(session);
+            if (failed || !submitted || submitted != header.count || reader.status != AVAssetReaderStatusCompleted) {
+                failed = true;
+                break;
+            }
+            if (stream) {
+                while (stream->queued && !failed)
+                    failed = !visible(stream) || !presentFirst(stream);
+                if (!failed && (++loops <= 2 || loops % 30 == 0))
+                    fprintf(stderr, "[wallpaper] session loops=%u frames=%u\n", loops, submitted);
+            }
         }
-        if (++submitted > MaxFrames || (!stream && submitted * w * h * 3 / 2 > MaxBytes) ||
-            !CMFormatDescriptionEqual(desc, CMSampleBufferGetFormatDescription(sample))) {
-            CFRelease(sample);
-            failed = true;
-            break;
-        }
-        OSStatus status = VTDecompressionSessionDecodeFrameWithOutputHandler(
-            session, sample, 0, NULL,
-            ^(OSStatus err, VTDecodeInfoFlags flags, CVImageBufferRef b, CMTime pts, CMTime span) {
-              double t = CMTimeGetSeconds(pts);
-              if (stream) {
-                  if (failed || err || !b || !isfinite(t) || fabs(t) > 120 || !queueSurface(stream, b, t))
-                      failed = true;
-                  else
-                      header.count++;
-                  return;
-              }
-              if (failed || err || !b || !isfinite(t) || fabs(t) > 120 || header.count >= MaxFrames ||
-                  VTPixelTransferSessionTransferImage(transfer, b, scaled) ||
-                  CVPixelBufferLockBaseAddress(scaled, kCVPixelBufferLock_ReadOnly)) {
-                  failed = true;
-                  return;
-              }
-              if (!writePlane(fd, scaled, 0, w, h) || !writePlane(fd, scaled, 1, w, h / 2))
-                  failed = true;
-              CVPixelBufferUnlockBaseAddress(scaled, kCVPixelBufferLock_ReadOnly);
-              header.pts[header.count++] = llround((t + 120) * 1e6);
-            });
-        CFRelease(sample);
-        if (status || failed) {
-            failed = true;
-            break;
-        }
-    }
-    VTDecompressionSessionFinishDelayedFrames(session);
-    VTDecompressionSessionWaitForAsynchronousFrames(session);
+    } while (stream && !failed && !stopping && getppid() != 1);
     VTDecompressionSessionInvalidate(session);
     CFRelease(session);
     if (hardware) CFRelease(hardware);
     if (scaled) CFRelease(scaled);
     if (transfer) CFRelease(transfer);
-    if (failed || !submitted || submitted != header.count || reader.status != AVAssetReaderStatusCompleted)
-        return 5;
-    if (stream) {
-        while (stream->queued)
-            if (!presentFirst(stream))
-                return 5;
-        return 0;
-    }
+    if (failed || stream) return failed ? 5 : 0;
     uint64_t first = header.pts[0], last = first;
     for (unsigned i = 1; i < header.count; i++) {
         if (header.pts[i] < first)
@@ -293,13 +356,12 @@ static int convert(bool live) {
             signal(SIGTERM, stopStream);
             char *name = getenv("TRY_VIDEO_PORT");
             if (name && !bootstrap_look_up(bootstrap_port, name, &stream.port)) {
-                while (!stopping && getppid() != 1) {
-                    @autoreleasepool {
-                        stream.start = 0;
-                        if (decode(url, -1, &stream))
-                            break;
-                    }
-                }
+                stream.events = -1;
+                if (notify_register_file_descriptor(name, &stream.visibility, 0, &stream.token))
+                    stream.visibility = -1;
+                decode(url, -1, &stream);
+                if (stream.visibility >= 0) notify_cancel(stream.token);
+                if (stream.events >= 0) close(stream.events);
                 while (stream.queued)
                     CVPixelBufferRelease(stream.frames[--stream.queued].image);
                 mach_port_deallocate(mach_task_self(), stream.port);
@@ -323,8 +385,21 @@ static int serve(const char *directory, const char *program) {
     const char *partial = ".try-video.partial";
     pid_t worker = 0;
     time_t last = 0;
+    int queue = kqueue(), dir = open(".", O_EVTONLY | O_CLOEXEC);
+    struct kevent watch[2], event;
+    EV_SET(&watch[0], dir, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE, 0, NULL);
+    EV_SET(&watch[1], getppid(), EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+    bool active = queue >= 0 && dir >= 0 && !kevent(queue, watch, 2, NULL, 0, NULL);
+    if (queue >= 0) fcntl(queue, F_SETFD, FD_CLOEXEC);
+    bool first = true;
     while (getppid() != 1) {
-        sleep(1);
+        if (!first) {
+            struct timespec timeout = {.tv_sec = 15};
+            if (!active) sleep(1);
+            else if (kevent(queue, NULL, 0, &event, 1, &timeout) < 0 && errno != EINTR)
+                active = false;
+        }
+        first = false;
         if (worker && waitpid(worker, NULL, WNOHANG) == worker) {
             worker = 0;
             unlink(".try-surface.reply");
@@ -348,6 +423,10 @@ static int serve(const char *directory, const char *program) {
                         _exit(1);
                     }
                     if (worker < 0) worker = 0;
+                    if (worker && active) {
+                        EV_SET(&event, worker, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+                        kevent(queue, &event, 1, NULL, 0, NULL);
+                    }
                 }
                 close(source);
             }

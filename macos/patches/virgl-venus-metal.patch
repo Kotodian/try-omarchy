@@ -466,7 +466,7 @@
 +      }
        id<MTLBuffer> mtl_buffer = [mtl_heap newBufferWithLength:bytesPerRow * desc->height
                                                         options:mtl_heap.resourceOptions
-@@ -201,2 +224,97 @@
+@@ -201,2 +224,126 @@
     [mtl_texture release];
  }
 +
@@ -475,7 +475,7 @@
 +#include <stdatomic.h>
 +
 +static atomic_uint video_in_flight;
-+static char surface_key;
++static id<MTLDevice> video_device;
 +
 +@interface TryVideoFrame : NSObject {
 +@public
@@ -514,10 +514,10 @@
 +                            (mach_port_info_t)&limits, MACH_PORT_LIMITS_INFO_COUNT);
 +}
 +
-+bool vrend_video_next(unsigned width, unsigned height, const void *token, void **textures)
++void *vrend_video_next(unsigned width, unsigned height, const void *token, unsigned *key)
 +{
 +   if (!video_port || atomic_load(&video_in_flight) >= 8)
-+      return false;
++      return NULL;
 +   struct {
 +      mach_msg_header_t header;
 +      unsigned char token[16];
@@ -525,58 +525,119 @@
 +   } msg;
 +   if (mach_msg(&msg.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(msg),
 +                video_port, 0, MACH_PORT_NULL))
-+      return false;
++      return NULL;
 +   if ((msg.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
 +       msg.header.msgh_size != sizeof(msg.header) + 16 ||
 +       memcmp(msg.token, token, 16)) {
 +      mach_msg_destroy(&msg.header);
-+      return false;
++      return NULL;
 +   }
 +   IOSurfaceRef surface = IOSurfaceLookupFromMachPort(msg.header.msgh_remote_port);
 +   if (surface)
 +      IOSurfaceIncrementUseCount(surface);
 +   mach_msg_destroy(&msg.header);
 +   if (!surface)
-+      return false;
++      return NULL;
 +   TryVideoFrame *frame = [TryVideoFrame new];
 +   atomic_fetch_add(&video_in_flight, 1);
 +   frame->surface = surface;
 +   bool valid = IOSurfaceGetPixelFormat(surface) == '420v' &&
 +                IOSurfaceGetPlaneCount(surface) == 2 &&
 +                IOSurfaceGetWidth(surface) == width && IOSurfaceGetHeight(surface) == height;
-+   if (valid) {
-+      id<MTLDevice> gpu = MTLCreateSystemDefaultDevice();
-+      for (int i = 0; i < 2; i++) {
-+         MTLTextureDescriptor *desc = [[MTLTextureDescriptor alloc] init];
-+         desc.pixelFormat = i ? MTLPixelFormatRG8Unorm : MTLPixelFormatR8Unorm;
-+         desc.width = width >> i;
-+         desc.height = height >> i;
-+         desc.storageMode = MTLStorageModeShared;
-+         desc.usage = MTLTextureUsageShaderRead;
-+         textures[i] = [gpu newTextureWithDescriptor:desc iosurface:surface plane:i];
-+         if (textures[i])
-+            objc_setAssociatedObject((id)textures[i], &surface_key, frame, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-+         [desc release];
-+      }
-+      [gpu release];
-+      valid = textures[0] && textures[1];
++   if (!valid) {
++      [frame release];
++      return NULL;
 +   }
-+   [frame release];
-+   return valid;
++   *key = IOSurfaceGetID(surface);
++   return frame;
++}
++
++bool vrend_video_textures(void *lease, void **textures)
++{
++   TryVideoFrame *frame = lease;
++   IOSurfaceRef surface = frame->surface;
++   if (!video_device)
++      video_device = MTLCreateSystemDefaultDevice();
++   for (int i = 0; i < 2; i++) {
++      MTLTextureDescriptor *desc = [[MTLTextureDescriptor alloc] init];
++      desc.pixelFormat = i ? MTLPixelFormatRG8Unorm : MTLPixelFormatR8Unorm;
++      desc.width = IOSurfaceGetWidthOfPlane(surface, i);
++      desc.height = IOSurfaceGetHeightOfPlane(surface, i);
++      desc.storageMode = MTLStorageModeShared;
++      desc.usage = MTLTextureUsageShaderRead;
++      textures[i] = [video_device newTextureWithDescriptor:desc iosurface:surface plane:i];
++      [desc release];
++   }
++   return textures[0] && textures[1];
++}
++
++void *vrend_video_retain(void *lease)
++{
++   return [(id)lease retain];
++}
++
++void vrend_video_release(void *lease, void *second, void *signal)
++{
++   id<MTLSharedEvent> event = signal;
++   static MTLSharedEventListener *listener;
++   if (event) {
++      if (!listener)
++         listener = [MTLSharedEventListener new];
++      [event notifyListener:listener atValue:1 block:^(id<MTLSharedEvent> e, uint64_t value) {
++         [(id)lease release];
++         [(id)second release];
++      }];
++      [event release];
++   } else {
++      [(id)lease release];
++      [(id)second release];
++   }
 +}
 --- a/src/vrend/vrend_renderer.c
 +++ b/src/vrend/vrend_renderer.c
-@@ -830,4 +830,9 @@
+@@ -829,5 +829,41 @@
+ };
  
++#if defined(ENABLE_METAL) && defined(HAVE_EPOXY_EGL_H)
++extern void vrend_video_release(void *, void *, void *);
++extern void *vrend_video_retain(void *);
++extern bool vrend_video_textures(void *, void **);
++extern void *vrend_video_next(unsigned, unsigned, const void *, unsigned *);
++
++static void *video_completion(void)
++{
++   typedef void *(*copy_event_fn)(EGLDisplay, EGLSyncKHR);
++   static copy_event_fn copy;
++   EGLDisplay display = eglGetCurrentDisplay();
++   if (!copy)
++      copy = (copy_event_fn)eglGetProcAddress("eglCopyMetalSharedEventANGLE");
++   if (!copy || !display)
++      return NULL;
++   const EGLint attrs[] = { 0x34DA, 1, EGL_NONE };
++   EGLSyncKHR sync = eglCreateSyncKHR(display, 0x34D8, attrs);
++   if (!sync)
++      return NULL;
++   void *event = copy(display, sync);
++   glFlush();
++   eglDestroySyncKHR(display, sync);
++   return event;
++}
++#endif
++
  struct vrend_context {
 +#if defined(ENABLE_METAL) && defined(HAVE_EPOXY_EGL_H)
-+   void *wall_images[2];
++   struct wall_slot {
++      unsigned key;
++      void *images[2];
++   } wall_pool[16], *wall_current;
++   void *wall_lease;
++   unsigned wall_cursor, wall_hits;
 +   uint32_t wall_token[4];
 +   unsigned wall_width, wall_height, wall_received, wall_reused;
 +#endif
     char debug_name[64];
  
-@@ -7777,4 +7782,8 @@
+@@ -7777,4 +7813,8 @@
        virgl_info("gl_version %d - es profile enabled\n", gl_ver);
        vrend_state.use_gles = true;
 +#if defined(ENABLE_METAL) && defined(HAVE_EPOXY_EGL_H)
@@ -585,24 +646,26 @@
 +#endif
        /* for now, makes the rest of the code use the most GLES 3.x like path */
        vrend_state.use_core_profile = true;
-@@ -8089,4 +8098,9 @@
+@@ -8089,4 +8129,11 @@
  
     vrend_clicbs->make_current(ctx->sub->gl_context);
 +#if defined(ENABLE_METAL) && defined(HAVE_EPOXY_EGL_H)
-+   for (int i = 0; i < 2; i++)
-+      if (ctx->wall_images[i])
-+         virgl_egl_image_destroy(egl, ctx->wall_images[i]);
++   for (unsigned j = 0; j < ARRAY_SIZE(ctx->wall_pool); j++)
++      for (int i = 0; i < 2; i++)
++         if (ctx->wall_pool[j].images[i])
++            virgl_egl_image_destroy(egl, ctx->wall_pool[j].images[i]);
++   vrend_video_release(ctx->wall_lease, NULL, NULL);
 +#endif
     /* reset references on framebuffers */
     vrend_set_framebuffer_state(ctx, 0, NULL, 0);
-@@ -8769,5 +8783,5 @@
+@@ -8769,5 +8816,5 @@
  fail:
     if (tex)
 -      virgl_metal_release_texture(gr->metal_texture);
 +      virgl_metal_release_texture(tex);
     gr->metal_texture = NULL;
  #endif
-@@ -8846,4 +8860,80 @@
+@@ -8846,4 +8893,107 @@
  }
  
 +
@@ -617,7 +680,8 @@
 +
 +void vrend_video_bind(struct vrend_context *ctx, const uint32_t *args)
 +{
-+   extern bool vrend_video_next(unsigned, unsigned, const void *, void **);
++   unsigned key = 0;
++   void *lease = NULL;
 +   struct vrend_resource *planes[2];
 +   MTLTexture_id textures[2] = { NULL, NULL };
 +   void *images[2] = { NULL, NULL };
@@ -634,17 +698,36 @@
 +   unsigned w = planes[0]->base.width0, h = planes[0]->base.height0;
 +   if (w != 2u * planes[1]->base.width0 || h != 2u * planes[1]->base.height0)
 +      return;
-+   if (vrend_video_next(w, h, args + 2, textures)) {
-+      for (int i = 0; i < 2; i++) {
-+         images[i] = virgl_egl_metal_image_from_texture(egl, textures[i]);
-+         if (!images[i])
++   lease = vrend_video_next(w, h, args + 2, &key);
++   if (lease) {
++      struct wall_slot *slot = NULL;
++      for (unsigned j = 0; j < ARRAY_SIZE(ctx->wall_pool); j++) {
++         if (ctx->wall_pool[j].key == key && key) {
++            slot = &ctx->wall_pool[j];
++            ctx->wall_hits++;
++            break;
++         }
++      }
++      if (!slot) {
++         if (!vrend_video_textures(lease, textures))
 +            goto done;
++         for (int i = 0; i < 2; i++) {
++            images[i] = virgl_egl_metal_image_from_texture(egl, textures[i]);
++            if (!images[i])
++               goto done;
++         }
++         slot = &ctx->wall_pool[ctx->wall_cursor++ % ARRAY_SIZE(ctx->wall_pool)];
++         for (int i = 0; i < 2; i++) {
++            void *old = slot->images[i];
++            slot->images[i] = images[i];
++            images[i] = old;
++         }
++         slot->key = key;
 +      }
-+      for (int i = 0; i < 2; i++) {
-+         void *old_image = ctx->wall_images[i];
-+         ctx->wall_images[i] = images[i];
-+         images[i] = old_image;
-+      }
++      ctx->wall_current = slot;
++      vrend_video_release(ctx->wall_lease, NULL, NULL);
++      ctx->wall_lease = lease;
++      lease = NULL;
 +      memcpy(ctx->wall_token, args + 2, sizeof(ctx->wall_token));
 +      ctx->wall_width = w;
 +      ctx->wall_height = h;
@@ -655,14 +738,20 @@
 +   } else {
 +      goto done;
 +   }
-+   if ((ctx->wall_received + ctx->wall_reused) % 600 == 0)
-+      virgl_info("VideoToolbox: received=%u reused=%u\n", ctx->wall_received, ctx->wall_reused);
++   if (ctx->wall_received + ctx->wall_reused == 60 || (ctx->wall_received + ctx->wall_reused) % 600 == 0)
++      virgl_info("VideoToolbox: received=%u reused=%u pool_hits=%u\n", ctx->wall_received, ctx->wall_reused, ctx->wall_hits);
++   void *y = planes[0]->video_lease, *uv = planes[1]->video_lease;
++   void *signal = y || uv ? video_completion() : NULL;
++   if ((y || uv) && !signal)
++      goto done;
 +   GLint old;
 +   glGetIntegerv(GL_TEXTURE_BINDING_2D, &old);
 +   for (int i = 0; i < 2; i++) {
 +      glBindTexture(GL_TEXTURE_2D, planes[i]->gl_id);
-+      glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, ctx->wall_images[i]);
++      glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, ctx->wall_current->images[i]);
++      planes[i]->video_lease = vrend_video_retain(ctx->wall_lease);
 +   }
++   vrend_video_release(y, uv, signal);
 +   glBindTexture(GL_TEXTURE_2D, old);
 +   glFlush();
 +   static unsigned last_width, last_height;
@@ -672,6 +761,7 @@
 +      last_height = h;
 +   }
 +done:
++   vrend_video_release(lease, NULL, NULL);
 +   for (int i = 0; i < 2; i++) {
 +      if (images[i])
 +         virgl_egl_image_destroy(egl, images[i]);
@@ -683,7 +773,7 @@
 +
  static int vrend_resource_alloc_texture(struct vrend_resource *gr,
                                          enum virgl_formats format,
-@@ -8855,5 +8945,9 @@
+@@ -8855,5 +9005,9 @@
     struct pipe_resource *pr = &gr->base;
  
 -   const bool format_can_texture_storage = has_feature(feat_texture_storage) &&
@@ -694,7 +784,16 @@
 +        has_feature(feat_texture_storage) &&
          (pr->nr_samples <= 1 || has_feature(feat_storage_multisample)) &&
          (tex_conv_table[format].flags & VIRGL_TEXTURE_CAN_TEXTURE_STORAGE);
-@@ -14106,7 +14200,9 @@
+@@ -9148,4 +9302,8 @@
+ #endif
+ #ifdef ENABLE_METAL
++#ifdef HAVE_EPOXY_EGL_H
++   if (res->video_lease)
++      vrend_video_release(res->video_lease, NULL, video_completion());
++#endif
+    if (res->metal_texture)
+       virgl_metal_release_texture(res->metal_texture);
+@@ -14106,7 +14264,9 @@
              return EINVAL;
           }
 -         if (args->plane_count > 1) {
@@ -731,7 +830,13 @@
     uint32_t buf_offset = 0;
 --- a/src/vrend/vrend_renderer.h
 +++ b/src/vrend/vrend_renderer.h
-@@ -510,4 +510,5 @@
+@@ -112,4 +112,5 @@
+ #endif
+ #ifdef ENABLE_METAL
++   void *video_lease;
+    MTLTexture_id metal_texture;
+ #endif
+@@ -510,4 +511,5 @@
                                       bool enable_storage);
  
 +void vrend_video_bind(struct vrend_context *ctx, const uint32_t *args);
