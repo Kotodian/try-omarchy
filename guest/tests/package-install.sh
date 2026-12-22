@@ -122,7 +122,7 @@ check_installed() { # label
   local label=$1 release unit missing=() module
   check "$label: pacman's file check" pacman -Qkk try-omarchy
   release=$(kernel_release) || { bad "$label: linux-omarchy-headers installed no kernel build directory"; return; }
-  for module in try-omarchy-battery try-omarchy-video-sync v4l2loopback; do
+  for module in try-omarchy-battery v4l2loopback; do
     if dkms status -m "$module" -k "$release" 2>/dev/null | grep -q ': installed'; then
       ok "$label: DKMS built $module for $release"
     else
@@ -156,12 +156,22 @@ if [[ -n $base ]]; then
   install_package "$base" /tmp/base.log || die "the base package does not install"
   ok "base package installs with its dependencies"
   check_installed base
+  dkms status | awk '!/^try-omarchy-(battery|video-sync)\//' | sort > /tmp/other-dkms.before ||
+    die "cannot record DKMS registrations before upgrade"
   # The administrator's choices survive the upgrade.
   systemctl --global disable omarchy-native-camera-bridge.service >/dev/null 2>&1
   systemctl --global mask omarchy-native-clipboard-bridge.service >/dev/null 2>&1
   systemctl disable try-omarchy-timezone.service >/dev/null 2>&1
   if install_package "$new" /tmp/upgrade.log; then
     ok "upgrade $base_version -> $new_version"
+    dkms status | sort > /tmp/dkms.after || die "cannot read DKMS registrations after upgrade"
+    if comm -23 /tmp/other-dkms.before /tmp/dkms.after | grep .; then
+      bad "upgrade: lost unrelated DKMS registrations"
+    fi
+    dkms status -m try-omarchy-battery -k "$(kernel_release)" | grep -q ': installed' ||
+      bad "upgrade: the battery module did not rebuild"
+    [[ ! -e /var/lib/dkms/try-omarchy-video-sync && ! -e /usr/lib/modules/$(kernel_release)/updates/dkms/try_omarchy_video_sync.ko.zst ]] ||
+      bad "upgrade: retired video sync module remains installed"
     [[ $(systemctl --global is-enabled omarchy-native-camera-bridge.service 2>/dev/null) == disabled ]] &&
       ok "upgrade: a disabled user unit stays disabled" || bad "upgrade: re-enabled a user unit the administrator disabled"
     [[ $(systemctl --global is-enabled omarchy-native-clipboard-bridge.service 2>/dev/null) == masked ]] &&
@@ -197,14 +207,10 @@ if pacman -R --noconfirm try-omarchy >/tmp/remove.log 2>&1; then
   done
   # pacman keeps changed backup files as .pacsave; the package's own are unchanged.
   ((${#left[@]} == 0)) && ok "removal: no packaged file is left" || bad "removal: files left: ${left[*]}"
-  for module in try-omarchy-battery try-omarchy-video-sync; do
-    dkms status -m "$module" 2>/dev/null | grep -q . &&
-      bad "removal: $module is still registered" || ok "removal: $module is gone"
-  done
-  for module in try_omarchy_battery try_omarchy_video_sync; do
-    [[ -z $release || ! -e /usr/lib/modules/$release/updates/dkms/$module.ko.zst ]] ||
-      bad "removal: $module is still installed"
-  done
+  dkms status -m try-omarchy-battery 2>/dev/null | grep -q . &&
+    bad "removal: the DKMS battery module is still registered" || ok "removal: the DKMS battery module is gone"
+  [[ -z $release || ! -e /usr/lib/modules/$release/updates/dkms/try_omarchy_battery.ko.zst ]] ||
+    bad "removal: the battery module file is still installed"
   dangling=$(find /etc/systemd/system /etc/systemd/user -xtype l 2>/dev/null)
   [[ -z $dangling ]] && ok "removal: no unit link points at a removed unit" ||
     bad "removal: unit links left pointing at removed units: $(echo "$dangling" | tr '\n' ' ')"

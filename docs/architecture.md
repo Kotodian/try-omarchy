@@ -454,9 +454,3 @@ Older clients and native OpenGL sessions can use the cache protocol. The desktop
 The helper publishes `.try-video.reply` by rename. The client checks the SHA-256 of the source and copies the reply into a single guest cache before removing the shared copy. The host expires uncollected replies after 90 seconds. Reserve `.try-video.request`, `.try-video.partial` and `.try-video.reply` for this protocol. A guest with write access to the share can request decoding while this option is enabled.
 
 The first 8192 bytes contain little-endian magic `0x3156544f`, width, height and frame count as 32-bit words, then duration and one presentation timestamp per frame as 64-bit microseconds. The 32-byte input digest begins at offset 8000. Frames are tightly packed, video-range NV12. GAMUT validates the dimensions and file length, sorts timestamps, then maps the frames read-only for looping. No network listener or guest access to arbitrary host media paths is required.
-
-### Video frame fences
-
-The VM's `try_omarchy_video_sync` DKMS module provides a root-only device for a video bridge to reserve two distinct VirtIO-GPU DMA-BUF planes together. The caller supplies a sync file for the operation's completion before starting independent work. A writer needs both planes idle. Readers may overlap once the writer finishes. A busy plane returns `EBUSY` and lock contention returns `EAGAIN`. Neither failure attaches a fence. The caller must signal completion even if work is cancelled and must avoid submitting work that waits on its own fence.
-
-The streaming wallpaper client uses the VirtIO-GPU command fence directly. It does not open this root-only device.
