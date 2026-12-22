@@ -1,6 +1,7 @@
 ---
 name: 报告问题
 about: 反馈 Kotodian 版 Try Omarchy 的运行、升级或兼容性问题
+labels: "bug, status: triage"
 ---
 
 ## 现象和预期
