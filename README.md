@@ -12,7 +12,7 @@ Try Omarchy is a Mac app that runs stock Omarchy in a fast virtual machine deepl
 
 Report issues with this fork in [Kotodian/try-omarchy](https://github.com/Kotodian/try-omarchy/issues/new/choose). The releases linked below are upstream builds.
 
-The [upstream-main mirror](https://github.com/Kotodian/try-omarchy/tree/upstream-main) tracks [omacom/try-omarchy](https://github.com/omacom/try-omarchy). Compare it with [this fork](https://github.com/Kotodian/try-omarchy/compare/main...upstream-main) before merging into main. Run `make test` and `make runtime` locally to verify a merge.
+[Compare this fork with omacom/try-omarchy](https://github.com/Kotodian/try-omarchy/compare/main...omacom:main) before merging changes into main. Run `make test` and `make runtime` locally to verify a merge.
 
 ## Get started
 
