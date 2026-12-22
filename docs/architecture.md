@@ -447,7 +447,13 @@ Only the compressed source and a 48-byte reply cross the shared folder. Reserve 
 
 GAMUT allocates three pairs of VirtIO-GPU resources and exports each pair as one NV12 Wayland buffer. Each submission carries the seven-word VirGL command with header `0x000656fe`, the Y and UV resource handles and the first 16 digest bytes. The renderer checks the context, dimensions, formats and bindings before attaching R8 and RG8 textures from the same surface. Each Metal texture retains a shared lease. Until a new frame arrives, the same context can reuse its last image pair only for the same token and dimensions.
 
-The desktop schedules submissions at the clip rate. A completion fence wakes the main loop to attach the buffer to a wallpaper subsurface. Niri scales and composites it. GAMUT reuses a slot only after the compositor releases the buffer. If Wayland import fails, GAMUT samples the planes through EGL with native fences. Neither path downloads the decoded pixels. The Mac window still draws the composed desktop into its drawable.
+The desktop schedules submissions at the clip rate. A completion fence wakes the main loop to attach the buffer to a wallpaper subsurface. Niri scales and composites it. GAMUT reuses a slot only after the compositor releases the buffer. If Wayland import fails, GAMUT samples the planes through EGL with native fences. Neither path downloads the decoded pixels. The Mac window can present the composed desktop through the same IOSurface used as the render target.
+
+### Cocoa presentation
+
+On the primary ANGLE display, VirGL backs eligible BGRA scanout textures with IOSurfaces. When the guest flips between full-size buffers, a Metal shared event signals completion. Cocoa presents the surface below the cursor and skips the fullscreen texture draw and EGL swap. QEMU defers further graphics commands while the previous visible surface is still in use. The UI thread stays responsive.
+
+Occluded windows detach the surface and defer presentation until visible again. Single-buffer output, cropped scanouts, unsupported textures and secondary displays keep the existing drawing path. A missed Metal event triggers EGL fallback. WindowServer can still composite or scale the layer.
 
 ### Video wallpaper cache
 

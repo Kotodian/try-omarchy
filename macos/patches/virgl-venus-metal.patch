@@ -408,14 +408,52 @@
  void
 --- a/src/vrend/vrend_metal.m
 +++ b/src/vrend/vrend_metal.m
-@@ -25,4 +25,6 @@
+@@ -11,4 +11,5 @@
+ #include "util/u_math.h"
+ #include <Metal/Metal.h>
++#import <IOSurface/IOSurface.h>
+ 
+ struct metal_format_conversion {
+@@ -25,4 +26,6 @@
        { VIRGL_FORMAT_B8G8R8A8_UNORM, MTLPixelFormatBGRA8Unorm },
        { VIRGL_FORMAT_B8G8R8A8_SRGB, MTLPixelFormatBGRA8Unorm_sRGB },
 +      { VIRGL_FORMAT_R16G16B16X16_FLOAT, MTLPixelFormatRGBA16Float },
 +      { VIRGL_FORMAT_R8G8B8X8_UNORM, MTLPixelFormatRGBA8Unorm },
        { VIRGL_FORMAT_R16G16B16A16_FLOAT, MTLPixelFormatRGBA16Float },
        { VIRGL_FORMAT_R32G32B32A32_FLOAT, MTLPixelFormatRGBA32Float },
-@@ -178,5 +180,11 @@
+@@ -152,11 +155,25 @@
+    id<MTLDevice> mtl_device = (id<MTLDevice>)device;
+    MTLTextureDescriptor *descriptor = new_descriptor(desc);
+-   if (descriptor) {
+-      *tex = [mtl_device newTextureWithDescriptor:descriptor];
++   if (!descriptor || !mtl_device || descriptor.pixelFormat != MTLPixelFormatBGRA8Unorm ||
++       !desc->width || !desc->height || desc->width > 8192 || desc->height > 8192) {
+       [descriptor release];
+-      return true;
+-   }
+-
+-   return false;
++      return false;
++   }
++   @autoreleasepool {
++      IOSurfaceRef surface = IOSurfaceCreate((CFDictionaryRef)@{
++         (NSString *)kIOSurfaceWidth: @(desc->width),
++         (NSString *)kIOSurfaceHeight: @(desc->height),
++         (NSString *)kIOSurfaceBytesPerElement: @4,
++         (NSString *)kIOSurfacePixelFormat: @((uint32_t)0x42475241)
++      });
++      if (surface) {
++         descriptor.storageMode = MTLStorageModeShared;
++         descriptor.usage |= MTLTextureUsageRenderTarget;
++         *tex = [mtl_device newTextureWithDescriptor:descriptor iosurface:surface plane:0];
++         CFRelease(surface);
++      }
++   }
++   [descriptor release];
++   return *tex != NULL;
+ }
+ 
+@@ -178,5 +195,11 @@
        descriptor.resourceOptions = mtl_heap.resourceOptions;
        deviceAlignment = [mtl_device minimumLinearTextureAlignmentForPixelFormat:descriptor.pixelFormat];
 -      bytesPerRow = align(desc->stride, deviceAlignment);
@@ -428,11 +466,10 @@
 +      }
        id<MTLBuffer> mtl_buffer = [mtl_heap newBufferWithLength:bytesPerRow * desc->height
                                                         options:mtl_heap.resourceOptions
-@@ -201,2 +209,98 @@
+@@ -201,2 +224,97 @@
     [mtl_texture release];
  }
 +
-+#import <IOSurface/IOSurface.h>
 +#include <servers/bootstrap.h>
 +#import <objc/runtime.h>
 +#include <stdatomic.h>
@@ -558,6 +595,13 @@
 +#endif
     /* reset references on framebuffers */
     vrend_set_framebuffer_state(ctx, 0, NULL, 0);
+@@ -8769,5 +8783,5 @@
+ fail:
+    if (tex)
+-      virgl_metal_release_texture(gr->metal_texture);
++      virgl_metal_release_texture(tex);
+    gr->metal_texture = NULL;
+ #endif
 @@ -8846,4 +8860,80 @@
  }
  

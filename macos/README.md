@@ -33,7 +33,7 @@ with the pinned startergo 1.0.42 patch set and its dual-source shader regression
 tests; ANGLE 1.0.16 and libepoxy 1.0.5 retain their Sequoia bottles. This keeps
 the dual-source shader fix for accelerated terminals without bundling the
 Tahoe-only VirGL bottle.
-The launcher selects native macOS OpenGL (`cocoa,gl=on`). The local VirGL
+KosmicKrisp uses ANGLE and presents compatible primary display buffers through IOSurface. Other configurations use native macOS OpenGL (`cocoa,gl=on`). The local VirGL
 OpenGL compatibility patch preserves real sample counts and falls back to mutable
 multisample textures when immutable multisample storage is unavailable. This
 restores default browser acceleration through the shared VM graphics device.

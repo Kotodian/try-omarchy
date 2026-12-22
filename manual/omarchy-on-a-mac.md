@@ -32,7 +32,7 @@ Omarchy runs as it does on any computer. Try Omarchy connects it to your Mac in 
 - **No suspend.** Omarchy hides Suspend and Hibernate. When the Mac sleeps, the VM pauses with it.
 - **Video decoding uses the CPU,** so high-resolution playback can stutter.
 - **Vulkan is experimental.** Local builds with Venus can use the Apple GPU. Install `vulkan-virtio` and `vulkan-tools` in the guest. Check for `Virtio-GPU Venus (Apple …)` in `vulkaninfo --summary`, then run `vkcube --wsi wayland`. Older kernels and drivers may lack host page alignment support. Game compatibility varies.
-- **KosmicKrisp uses ANGLE by default.** Vulkan apps can share supported linear images with the compositor through DMA-BUF. The bundled GAMUT wallpaper uses OpenGL ES. If you installed GAMUT manually, rebuild it with the [current wallpaper patch](../guest/package/README.md#video-wallpapers). Other apps requiring desktop OpenGL 3.3 may fail to draw.
+- **KosmicKrisp uses ANGLE by default.** Vulkan apps can share supported linear images with the compositor through DMA-BUF. The main window can display the guest desktop directly from shared GPU memory. It skips presentation while fully covered. The bundled GAMUT wallpaper uses OpenGL ES. If you installed GAMUT manually, rebuild it with the [current wallpaper patch](../guest/package/README.md#video-wallpapers). Other apps requiring desktop OpenGL 3.3 may fail to draw.
 - **Some apps draw without the GPU.** Ghostty and Kitty use software rendering. They work, just with less acceleration.
 - **Nested virtualization is off.**
 

@@ -93,6 +93,7 @@ udp_patch="$native_dir/patches/libslirp-ipv4-udp-translation.patch"
 close_patch="$native_dir/patches/libslirp-darwin-async-close.patch"
 fence_poll_patch="$native_dir/patches/qemu-darwin-gpu-fence-poll.patch"
 multi_display_patch="$native_dir/patches/qemu-cocoa-multi-display.patch"
+iosurface_patch="$native_dir/patches/qemu-cocoa-iosurface.patch"
 guest_layout_patch="$native_dir/patches/qemu-cocoa-guest-layout.patch"
 host_shortcuts_patch="$native_dir/patches/qemu-cocoa-host-shortcuts.patch"
 release_key_patch="$native_dir/patches/qemu-cocoa-release-key.patch"
@@ -137,7 +138,7 @@ mapped_sections_patch_sha256=2991378d565faeaf114bb5948bfa9ad05c39b078e4e1f4c2a67
 fence_poll_patch_sha256=1ac407bdb617dfc52d004d0ebd0d07641d920f7d3a9756223c6426a207fb1499
 virgl_native_patch_sha256=692ed73cf88780b4c0e04c56e3cfb21cec761768dea909d755624e07d82fc60c
 virgl_upload_flush_patch_sha256=e5de1617bfeeb2e0ea0fa5cc5c4192f34c896c86efc51e0f68cfa14057afcac0
-virgl_venus_metal_patch_sha256=e1dfd40c9fa941caae5e7056d07e4ed881957d07c49bde40a87815494e4cfe26
+virgl_venus_metal_patch_sha256=c5715fa9e1bb1833aef2c5db7b9ad7ce86ca54fecc001f013094e4f6843306f7
 virgl_core_profile_bit_patch_sha256=4a701285eaa7c1139167369bd9574d8cbb9ed477c165ec420d5f431f03dc672d
 strchrnul_patch_sha256=ec1048dd0e8ebe53bf7e8a3bca9bf2f5f4336cd607d4cd077437470e9a32094a
 usb_exact_bus_patch_sha256=5e39159171295c566d014a1ef2744130f80fa02b742c349fa47373b00ae697ec
@@ -148,6 +149,7 @@ hda_no_catch_up_patch_sha256=01c72ca75e8ce8f3eb21541468e87ee29b96488bd4579c14a93
 audio_capture_thread_patch_sha256=1e8c71480829985091a583cba2da7eb4cb5137e21632a5f20811d40c0080d3ce
 audio_playback_thread_patch_sha256=66792195f69c517854970688172b7cc87bc6cfb0f4ad13334ec274db12eac473
 multi_display_patch_sha256=9cf821bbc00ee9ae94c67e68bd5b6bd50b8448c83e67ca3d1840987e09bb06e5
+iosurface_patch_sha256=57bbefe816ff7f7548a51c712e3751cf656f9e83ac9fe02cd81fb80341ad12f5
 guest_layout_patch_sha256=db7a452e8c473ddd9885c892acd995dac790bea7af5f826cfa613d88cc5ab295
 host_shortcuts_patch_sha256=4b86b2a182595c7d8d3722d008f4cf823ddcab0688f28640a4c6592e574894f7
 release_key_patch_sha256=d82f09081a86a4cc653db64bc50be5554576b92c77ff22bccae5b95e1498b16d
@@ -318,6 +320,8 @@ macos_major=$(sw_vers -productVersion | awk -F. '{ print $1 }')
   die "missing Darwin main-loop QoS patch: $main_loop_qos_patch"
 [[ -f $multi_display_patch && ! -L $multi_display_patch ]] || \
   die "missing Cocoa multi-display patch: $multi_display_patch"
+[[ -f $iosurface_patch && ! -L $iosurface_patch ]] || \
+  die "missing Cocoa IOSurface patch: $iosurface_patch"
 [[ -f $guest_layout_patch && ! -L $guest_layout_patch ]] || \
   die "missing Cocoa guest-layout patch: $guest_layout_patch"
 [[ -f $host_shortcuts_patch && ! -L $host_shortcuts_patch ]] || \
@@ -578,6 +582,8 @@ verify_file_sha "Try Omarchy Cocoa notch patch" \
   "$notch_patch" "$notch_patch_sha256"
 verify_file_sha "Try Omarchy Cocoa multi-display patch" \
   "$multi_display_patch" "$multi_display_patch_sha256"
+verify_file_sha "Try Omarchy Cocoa IOSurface patch" \
+  "$iosurface_patch" "$iosurface_patch_sha256"
 verify_file_sha "Try Omarchy Cocoa guest-layout patch" \
   "$guest_layout_patch" "$guest_layout_patch_sha256"
 verify_file_sha "Try Omarchy Cocoa host-shortcuts patch" \
@@ -633,6 +639,7 @@ patch -d "$source_dir" -p1 -f -i "$korean_caps_lock_patch"
 patch -d "$source_dir" -p1 -f -i "$pointer_mapping_patch"
 patch -d "$source_dir" -p1 -f -i "$pointer_modifiers_patch"
 patch -d "$source_dir" -p1 -f -i "$multi_display_patch"
+patch -d "$source_dir" -p1 -f -i "$iosurface_patch"
 patch -d "$source_dir" -p1 -f -i "$guest_layout_patch"
 patch -d "$source_dir" -p1 -f -i "$host_shortcuts_patch"
 patch -d "$source_dir" -p1 -f -i "$release_key_patch"

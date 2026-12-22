@@ -214,6 +214,24 @@ int main(void)
             )
             subprocess.run([str(binary)], check=True)
 
+    def test_primary_scanout_uses_metal_completion_and_display_release(self) -> None:
+        patch = PATCH.with_name("qemu-cocoa-iosurface.patch")
+        builder = BUILDER.read_text()
+        self.assertIn("iosurface_patch_sha256=" + hashlib.sha256(patch.read_bytes()).hexdigest(), builder)
+        self.assertIn('verify_file_sha "Try Omarchy Cocoa IOSurface patch"', builder)
+        code = "\n".join(line[1:] for line in patch.read_text().splitlines() if line.startswith("+"))
+        present = code.split("static bool cocoa_scanout_present", 1)[1].split("static void cocoa_scanout_clear", 1)[0]
+        for guard in ("head->occluded", "!head->rotating", "!head->full_scanout", "MTLPixelFormatBGRA8Unorm"):
+            self.assertIn(guard, present)
+        self.assertLess(present.index("notifyListener:"), present.index("cocoa_scanout_layer(head, surface"))
+        self.assertIn("IOSurfaceIsInUse", code)
+        self.assertIn("NSWindowDidChangeOcclusionStateNotification", code)
+        self.assertIn("!cocoa_scanout_hidden(head)", code)
+        self.assertIn("qatomic_xchg(&head->redraw_on_resume, false)", code)
+        self.assertIn("qemu_console_hw_gl_block(head->dcl.con, false)", code)
+        for sync in ("glFinish(", "eglClientWaitSync", "IOSurfaceLock", "glReadPixels"):
+            self.assertNotIn(sync, code)
+
     def test_builder_verifies_exact_patch_after_every_cocoa_patch(self) -> None:
         builder = BUILDER.read_text(encoding="utf-8")
         expected = re.search(r"^multi_display_patch_sha256=([a-f0-9]{64})$", builder, re.M)
@@ -222,9 +240,9 @@ int main(void)
         apply = 'patch -d "$source_dir" -p1 -f -i "$multi_display_patch"'
         self.assertIn(apply, builder)
         # Its context is every other Cocoa patch's ui/cocoa.m but the
-        # guest-layout, host-shortcuts and release-key patches, made against this one.
+        # IOSurface, guest-layout, host-shortcuts and release-key patches, made against this one.
         cocoa = re.findall(r'^patch -d "\$source_dir" -p1 -f -i "\$([a-z_]+)"$', builder, re.M)
-        self.assertEqual(cocoa[-4:], ["multi_display_patch", "guest_layout_patch", "host_shortcuts_patch",
+        self.assertEqual(cocoa[-5:], ["multi_display_patch", "iosurface_patch", "guest_layout_patch", "host_shortcuts_patch",
                                       "release_key_patch"])
         self.assertGreater(cocoa.index("multi_display_patch"), cocoa.index("command_chord_patch"))
 

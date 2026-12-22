@@ -1,0 +1,341 @@
+--- a/meson.build
++++ b/meson.build
+@@ -1221,7 +1221,7 @@
+ endif
+ 
+ cocoa = dependency('appleframeworks',
+-                   modules: ['Cocoa', 'Carbon', 'CoreVideo', 'OpenGL', 'QuartzCore'],
++                   modules: ['Cocoa', 'Carbon', 'CoreVideo', 'OpenGL', 'QuartzCore', 'IOSurface', 'Metal'],
+                    required: get_option('cocoa'))
+ 
+ vmnet = dependency('appleframeworks', modules: 'vmnet', required: get_option('vmnet'))
+--- a/include/ui/console.h
++++ b/include/ui/console.h
+@@ -99,6 +99,7 @@
+     uint32_t width;
+     uint32_t height;
+     void *d3d_tex2d;
++    void *metal_texture;
+ } DisplayGLTexture;
+ 
+ typedef DisplayGLTexture (*DisplayGLTextureBorrower)(uint32_t id);
+--- a/hw/display/virtio-gpu-virgl.c
++++ b/hw/display/virtio-gpu-virgl.c
+@@ -583,7 +583,13 @@
+     ret = virgl_renderer_resource_get_info_ext(id, &ext);
+ #endif
+     info = ext.base;
++#if defined(__APPLE__) && defined(VIRGL_RENDERER_NATIVE_SHARE_TEXTURE)
++    if (!ret && ext.native_type == VIRGL_NATIVE_HANDLE_METAL_TEXTURE) {
++        texture.metal_texture = ext.native_handle;
++    }
++#else
+     texture.d3d_tex2d = ext.d3d_tex2d;
++#endif
+ #else
+     memset(&info, 0, sizeof(info));
+     ret = virgl_renderer_resource_get_info(id, &info);
+@@ -1511,6 +1517,11 @@
+ #endif
+     }
+ #endif
++#if defined(__APPLE__) && defined(VIRGL_RENDERER_NATIVE_SHARE_TEXTURE)
++    if (qemu_egl_display) {
++        flags |= VIRGL_RENDERER_NATIVE_SHARE_TEXTURE;
++    }
++#endif
+ #ifdef VIRGL_RENDERER_D3D11_SHARE_TEXTURE
+     if (qemu_egl_angle_d3d) {
+         flags |= VIRGL_RENDERER_D3D11_SHARE_TEXTURE;
+--- a/ui/cocoa.m
++++ b/ui/cocoa.m
+@@ -68,6 +68,8 @@
+ 
+ #ifdef CONFIG_EGL
+ #include "ui/egl-context.h"
++#import <Metal/Metal.h>
++#import <IOSurface/IOSurface.h>
+ #endif
+ 
+ #ifndef MAC_OS_VERSION_14_0
+@@ -138,6 +140,12 @@
+     unsigned full_screen_tries;
+ #ifdef CONFIG_OPENGL
+     bool gl_dirty;
++    bool occluded, redraw_on_resume, visibility_pending;
++    bool rotating, full_scanout;
++    bool direct_active, direct_disabled;
++    uint32_t last_present, scanout_w, scanout_h, direct_count;
++    CALayer *direct_layer;
++    int64_t retry_at;
+     uint32_t gl_scanout_id;
+     DisplayGLTextureBorrower gl_scanout_borrow;
+ #endif
+@@ -4711,11 +4719,213 @@
+     head->gl_dirty = false;
+ }
+ 
++#ifdef CONFIG_EGL
++#ifndef EGL_SYNC_METAL_SHARED_EVENT_ANGLE
++#define EGL_SYNC_METAL_SHARED_EVENT_ANGLE 0x34D8
++#define EGL_SYNC_METAL_SHARED_EVENT_SIGNAL_VALUE_LO_ANGLE 0x34DA
++#endif
++
++static void cocoa_scanout_resume(void *opaque)
++{
++    QemuCocoaHead *head = opaque;
++    if (qatomic_read(&head->direct_disabled)) {
++        head->gl_dirty = true;
++        head->retry_at = qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 1000;
++    }
++    qemu_console_hw_gl_block(head->dcl.con, false);
++}
++
++static void cocoa_scanout_layer(QemuCocoaHead *head, id surface, bool flip);
++
++static bool cocoa_scanout_hidden(QemuCocoaHead *head)
++{
++    bool hidden = !(head->window.occlusionState & NSWindowOcclusionStateVisible);
++    if (hidden != qatomic_read(&head->occluded)) {
++        qatomic_set(&head->occluded, hidden);
++        if (hidden) {
++            cocoa_scanout_layer(head, nil, false);
++        } else {
++            qatomic_set(&head->redraw_on_resume, true);
++        }
++        info_report("Cocoa scanout: %s", hidden ? "occluded" : "visible");
++    }
++    return hidden;
++}
++
++static void cocoa_scanout_retire(QemuCocoaHead *head, id previous, unsigned tries)
++{
++    if (previous && !cocoa_scanout_hidden(head) &&
++        IOSurfaceIsInUse((IOSurfaceRef)previous)) {
++        if (tries == 100) {
++            info_report("Cocoa retire slow frame=%u visible=%d local=%d", head->direct_count,
++                        !!(head->window.occlusionState & NSWindowOcclusionStateVisible),
++                        IOSurfaceGetUseCount((IOSurfaceRef)previous));
++            cocoa_scanout_layer(head, nil, false);
++            qatomic_set(&head->direct_disabled, true);
++        }
++        unsigned delay = tries < 100 ? 1 : 16;
++        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay * NSEC_PER_MSEC),
++                       dispatch_get_main_queue(), ^{
++            cocoa_scanout_retire(head, previous, MIN(tries + 1, 101u));
++        });
++        return;
++    }
++    aio_bh_schedule_oneshot(qemu_get_aio_context(), cocoa_scanout_resume, head);
++}
++
++static void cocoa_scanout_layer(QemuCocoaHead *head, id surface, bool flip)
++{
++    CALayer *parent = [head->view layer];
++    [CATransaction begin];
++    [CATransaction setDisableActions:YES];
++    if (!head->direct_layer && surface) {
++        head->direct_layer = [[CALayer alloc] init];
++        head->direct_layer.opaque = YES;
++        head->direct_layer.zPosition = 0.5;
++        head->direct_layer.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
++        [parent insertSublayer:head->direct_layer atIndex:0];
++    }
++    CALayer *layer = head->direct_layer;
++    layer.transform = CATransform3DIdentity;
++    layer.frame = parent.bounds;
++    if (flip) {
++        layer.transform = CATransform3DMakeScale(1, -1, 1);
++    }
++    layer.magnificationFilter = qatomic_read(&zoom_interpolation) ? kCAFilterLinear : kCAFilterNearest;
++    layer.contents = surface;
++    if (!surface) {
++        [layer removeFromSuperlayer];
++        [layer release];
++        head->direct_layer = nil;
++    }
++    [CATransaction commit];
++    [CATransaction flush];
++}
++
++static bool cocoa_scanout_present(QemuCocoaHead *head)
++{
++    typedef void *(*CopyEvent)(EGLDisplay, EGLSyncKHR);
++    static MTLSharedEventListener *listener;
++    static CopyEvent copy_event;
++    if (qatomic_read(&head->occluded)) {
++        return false;
++    }
++    if (qatomic_read(&head->direct_disabled) && head->retry_at &&
++        qemu_clock_get_ms(QEMU_CLOCK_REALTIME) >= head->retry_at) {
++        head->retry_at = 0;
++        qatomic_set(&head->direct_disabled, false);
++    }
++    if (!egl_surface || !head->gl_scanout_borrow || head->index ||
++        !head->rotating || head->last_present == head->gl_scanout_id ||
++        !head->full_scanout || qatomic_read(&head->direct_disabled) ||
++        eglGetCurrentContext() == EGL_NO_CONTEXT) {
++        return false;
++    }
++    DisplayGLTexture frame = head->gl_scanout_borrow(head->gl_scanout_id);
++    id<MTLTexture> tex = (id<MTLTexture>)frame.metal_texture;
++    if (!tex || !tex.iosurface || frame.width != head->scanout_w ||
++        frame.height != head->scanout_h || tex.pixelFormat != MTLPixelFormatBGRA8Unorm) {
++        return false;
++    }
++    if (!listener) {
++        if (!epoxy_has_egl_extension(qemu_egl_display, "EGL_ANGLE_metal_shared_event_sync")) {
++            return false;
++        }
++        copy_event = (CopyEvent)eglGetProcAddress("eglCopyMetalSharedEventANGLE");
++        if (!copy_event) {
++            return false;
++        }
++        listener = [[MTLSharedEventListener alloc] initWithDispatchQueue:dispatch_get_main_queue()];
++    }
++    const EGLint attrs[] = {
++        EGL_SYNC_METAL_SHARED_EVENT_SIGNAL_VALUE_LO_ANGLE, 1, EGL_NONE
++    };
++    EGLSyncKHR sync = eglCreateSyncKHR(qemu_egl_display, EGL_SYNC_METAL_SHARED_EVENT_ANGLE, attrs);
++    if (!sync) {
++        return false;
++    }
++    id<MTLSharedEvent> event = (id)copy_event(qemu_egl_display, sync);
++    glFlush();
++    eglDestroySyncKHR(qemu_egl_display, sync);
++    if (!event) {
++        return false;
++    }
++    id surface = (id)tex.iosurface;
++    bool flip = frame.y_0_top;
++    qemu_console_hw_gl_block(head->dcl.con, true);
++    head->gl_dirty = false;
++    qatomic_set(&head->redraw_on_resume, false);
++    head->direct_active = true;
++    head->last_present = head->gl_scanout_id;
++    __block bool completed = false;
++    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC),
++                   dispatch_get_main_queue(), ^{
++        if (!completed) {
++            completed = true;
++            info_report("Cocoa scanout: Metal event timeout, resuming EGL presentation");
++            qatomic_set(&head->direct_disabled, true);
++            id old = [head->direct_layer.contents retain];
++            cocoa_scanout_layer(head, nil, false);
++            cocoa_scanout_retire(head, old, 0);
++            [old release];
++        }
++    });
++    [event notifyListener:listener atValue:1 block:^(id<MTLSharedEvent> signal, uint64_t value) {
++        if (completed) {
++            return;
++        }
++        completed = true;
++        if (cocoa_scanout_hidden(head)) {
++            aio_bh_schedule_oneshot(qemu_get_aio_context(), cocoa_scanout_resume, head);
++            return;
++        }
++        id old = [head->direct_layer.contents retain];
++        cocoa_scanout_layer(head, surface, flip);
++        if (++head->direct_count == 1 || head->direct_count % 1200 == 0) {
++            info_report("Cocoa IOSurface scanout: frames=%u", head->direct_count);
++        }
++        cocoa_scanout_retire(head, old == surface ? nil : old, 0);
++        [old release];
++    }];
++    [event release];
++    return true;
++}
++
++static void cocoa_scanout_clear(QemuCocoaHead *head)
++{
++    if (head->direct_active) {
++        head->direct_active = false;
++        head->last_present = 0;
++        qemu_console_hw_gl_block(head->dcl.con, true);
++        dispatch_async(dispatch_get_main_queue(), ^{
++            id old = [head->direct_layer.contents retain];
++            cocoa_scanout_layer(head, nil, false);
++            cocoa_scanout_retire(head, old, 0);
++            [old release];
++        });
++    }
++}
++#endif
++
+ static void cocoa_gl_refresh(DisplayChangeListener *dcl)
+ {
+     QemuCocoaHead *head = cocoa_head_of(dcl);
+ 
+     cocoa_refresh(dcl);
++#ifdef CONFIG_EGL
++    if (qatomic_xchg(&head->redraw_on_resume, false)) {
++        head->gl_dirty = true;
++    }
++    if (qatomic_read(&head->occluded) && head->gl_scanout_borrow) {
++        if (!qatomic_xchg(&head->visibility_pending, true)) {
++            dispatch_async(dispatch_get_main_queue(), ^{
++                cocoa_scanout_hidden(head);
++                qatomic_set(&head->visibility_pending, false);
++            });
++        }
++        return;
++    }
++#endif
+ 
+     if (head->gl_dirty) {
+ 
+@@ -4727,6 +4937,7 @@
+ 
+ #ifdef CONFIG_EGL
+         if (egl_surface) {
++            cocoa_scanout_clear(head);
+             with_gl_view_ctx(^{
+                 cocoa_gl_render(head);
+                 eglSwapBuffers(qemu_egl_display, egl_surface);
+@@ -4747,6 +4958,8 @@
+ {
+     QemuCocoaHead *head = cocoa_head_of(dcl);
+ 
++    head->rotating = false;
++    head->last_present = 0;
+     head->gl_scanout_borrow = NULL;
+     head->gl_dirty = true;
+ 
+@@ -4761,6 +4974,11 @@
+ {
+     QemuCocoaHead *head = cocoa_head_of(dcl);
+ 
++    head->rotating = head->gl_scanout_borrow &&
++                     head->gl_scanout_id != backing_id;
++    head->full_scanout = x == 0 && y == 0;
++    head->scanout_w = w;
++    head->scanout_h = h;
+     head->gl_scanout_id = backing_id;
+     head->gl_scanout_borrow = backing_borrow;
+     head->gl_dirty = true;
+@@ -4810,6 +5028,11 @@
+ {
+     QemuCocoaHead *head = cocoa_head_of(dcl);
+ 
++#ifdef CONFIG_EGL
++    if (cocoa_scanout_present(head)) {
++        return;
++    }
++#endif
+     head->gl_dirty = true;
+ 
+     cocoa_gl_log("scanout flush head=%u region=%ux%u+%u+%u",
+@@ -5085,6 +5308,12 @@
+                 exit(1);
+             }
+             egl_surface = qemu_egl_init_surface(gl_view_ctx, [cocoaView layer]);
++            [[NSNotificationCenter defaultCenter]
++                addObserverForName:NSWindowDidChangeOcclusionStateNotification
++                object:heads[0].window queue:[NSOperationQueue mainQueue]
++                usingBlock:^(NSNotification *note) {
++                    cocoa_scanout_hidden(&heads[0]);
++                }];
+             if (!egl_surface) {
+                 exit(1);
+             }
