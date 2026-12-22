@@ -1,18 +1,10 @@
 ---
-name: Change proposal
-about: Suggest an improvement or discuss a larger change
-title: ''
-labels: ''
-assignees: ''
+name: 功能建议
+about: 讨论 Kotodian 版 Try Omarchy 的改进
 ---
 
-<!-- Before opening a new proposal, search open and closed issues for similar
-     ideas. Add useful details to an existing proposal, or link related issues. -->
+## 使用场景与遇到的问题
 
-## What would you like to improve?
+## 希望的改动
 
-<!-- Describe the problem and who it affects. -->
-
-## Suggested change
-
-<!-- What would you like to happen? A rough idea is enough. -->
+## 对现有虚拟机和升级的影响

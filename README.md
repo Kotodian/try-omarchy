@@ -8,6 +8,12 @@
 
 Try Omarchy is a Mac app that runs stock Omarchy in a fast virtual machine deeply integrated with macOS. Use it as your daily driver, or give Omarchy a try and migrate to a native install. Integrations include Apple's universal clipboard, AirPods, Touch ID, the Retina display, Super shortcuts, Mac clipboard, audio, camera, battery, and a shared folder. The official Omarchy Mac image is used, so it behaves and updates like any other Omarchy install.
 
+## Kotodian fork
+
+Report issues with this fork in [Kotodian/try-omarchy](https://github.com/Kotodian/try-omarchy/issues/new/choose). The releases linked below are upstream builds.
+
+The [upstream-main mirror](https://github.com/Kotodian/try-omarchy/tree/upstream-main) tracks [omacom/try-omarchy](https://github.com/omacom/try-omarchy). Compare it with [this fork](https://github.com/Kotodian/try-omarchy/compare/main...upstream-main) before merging into main. Run `make test` and `make runtime` locally to verify a merge.
+
 ## Get started
 
 1. Download the latest `.dmg` from [Releases](https://github.com/omacom/try-omarchy/releases).
@@ -62,7 +68,7 @@ For Omarchy itself, see [the Omarchy manual](https://learn.omacom.io/2/the-omarc
 
 ## Help
 
-- **Problems with Try Omarchy:** see [troubleshooting](manual/troubleshooting.md), or open an [issue](https://github.com/omacom/try-omarchy/issues).
+- **Problems with Try Omarchy:** see [troubleshooting](manual/troubleshooting.md), or open an [issue](https://github.com/Kotodian/try-omarchy/issues).
 - **Problems in Omarchy itself:** if it also happens on real hardware, report it to [Omarchy](https://github.com/omacom/omarchy).
 - **Security issues:** follow [SECURITY.md](SECURITY.md).
 

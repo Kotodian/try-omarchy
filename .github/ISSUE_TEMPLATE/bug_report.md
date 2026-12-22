@@ -1,23 +1,16 @@
 ---
-name: Bug report
-about: Report a problem with Try Omarchy
-title: ''
-labels: ''
-assignees: ''
+name: 报告问题
+about: 反馈 Kotodian 版 Try Omarchy 的运行、升级或兼容性问题
 ---
 
-<!-- For suspected vulnerabilities, follow SECURITY.md instead of posting
-     publicly. Remove secrets and unrelated personal information from attachments. -->
+## 现象和预期
 
-<!-- Before opening a new report, search open and closed issues for the same
-     problem. Add useful details to an existing report, or link related issues. -->
+## 复现步骤
 
-## What's wrong?
+## 环境
 
-<!-- What happened, and what did you expect? Does it happen in the Mac app or
-     inside Omarchy? Include steps to reproduce if you know them.
-     Logs, screenshots, or a short recording are optional. -->
+请提供 Mac 芯片、macOS 版本、应用版本或提交号，以及虚拟机中的 try-omarchy 包版本。图形问题请注明使用 Niri 还是 Hyprland。
 
-## System details
+## 日志或截图
 
-<!-- App version, macOS version, and Apple chip, if known. -->
+请先删除个人信息和凭据。安全漏洞请按 SECURITY.md 私下报告。
