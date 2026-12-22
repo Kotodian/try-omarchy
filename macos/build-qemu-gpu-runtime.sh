@@ -137,7 +137,7 @@ mapped_sections_patch_sha256=2991378d565faeaf114bb5948bfa9ad05c39b078e4e1f4c2a67
 fence_poll_patch_sha256=1ac407bdb617dfc52d004d0ebd0d07641d920f7d3a9756223c6426a207fb1499
 virgl_native_patch_sha256=692ed73cf88780b4c0e04c56e3cfb21cec761768dea909d755624e07d82fc60c
 virgl_upload_flush_patch_sha256=e5de1617bfeeb2e0ea0fa5cc5c4192f34c896c86efc51e0f68cfa14057afcac0
-virgl_venus_metal_patch_sha256=7f6144a4f79216a6ae862e9b5dbcaa8990691bcb4e690ea9ed015d81c175bf94
+virgl_venus_metal_patch_sha256=e1dfd40c9fa941caae5e7056d07e4ed881957d07c49bde40a87815494e4cfe26
 virgl_core_profile_bit_patch_sha256=4a701285eaa7c1139167369bd9574d8cbb9ed477c165ec420d5f431f03dc672d
 strchrnul_patch_sha256=ec1048dd0e8ebe53bf7e8a3bca9bf2f5f4336cd607d4cd077437470e9a32094a
 usb_exact_bus_patch_sha256=5e39159171295c566d014a1ef2744130f80fa02b742c349fa47373b00ae697ec
@@ -779,14 +779,14 @@ env DYLD_LIBRARY_PATH="$private_libraries" \
   python3 "$virgl_tap/tests/run-driver-regressions.py" \
     "$virgl_build" "$work_dir/virgl-regressions" -- \
     "-L$epoxy_root/lib" -lepoxy \
-    -framework Metal -framework CoreFoundation -lobjc \
+    -framework Metal -framework CoreFoundation -framework IOSurface -framework Foundation -lobjc \
     "-Wl,-rpath,$epoxy_root/lib" "-Wl,-rpath,$angle_root/lib"
 # Probe real format-selection code with controlled GL availability and failures.
 env DYLD_LIBRARY_PATH="$private_libraries" \
   python3 "$native_dir/Tests/virgl/run-regressions.py" \
     "$virgl_build" "$work_dir/virgl-regressions" -- \
     "-L$epoxy_root/lib" -lepoxy \
-    -framework Metal -framework CoreFoundation -lobjc \
+    -framework Metal -framework CoreFoundation -framework IOSurface -framework Foundation -lobjc \
     "-Wl,-rpath,$epoxy_root/lib" "-Wl,-rpath,$angle_root/lib"
 python3 "$meson" install -C "$virgl_build" --no-rebuild
 require_private_pkg_version virglrenderer 1.3.0

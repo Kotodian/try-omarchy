@@ -39,6 +39,7 @@ typedef struct {
     mach_port_t port;
     uint8_t digest[32];
     bool announced;
+    uint32_t period;
     double first;
     double last;
     double start;
@@ -60,7 +61,8 @@ static bool sendSurface(Stream *stream, CVPixelBufferRef pixel, double pts) {
         int fd = open(tmp, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
         if (fd < 0)
             return false;
-        bool ok = write(fd, info, sizeof(info)) == sizeof(info) && write(fd, stream->digest, 32) == 32;
+        bool ok = write(fd, info, sizeof(info)) == sizeof(info) && write(fd, stream->digest, 32) == 32 &&
+                  write(fd, &stream->period, sizeof(stream->period)) == sizeof(stream->period);
         close(fd);
         if (!ok || rename(tmp, ".try-surface.reply"))
             return false;
@@ -128,6 +130,8 @@ static int decode(NSURL *url, int fd, Stream *stream) {
     AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
     if (!track || !CGAffineTransformIsIdentity(track.preferredTransform))
         return 1;
+    if (stream && track.nominalFrameRate >= 1 && track.nominalFrameRate <= 240)
+        stream->period = llround(1000000.0 / track.nominalFrameRate);
     double duration = CMTimeGetSeconds(track.timeRange.duration);
     if (!isfinite(duration) || duration <= 0 || duration > 60)
         return 1;

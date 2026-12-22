@@ -5,7 +5,7 @@
 
 int main(void) {
     @autoreleasepool {
-        Stream stream = {0};
+        Stream stream = {.period = 33333};
         mach_port_t task = mach_task_self();
         assert(!mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &stream.port));
         assert(!mach_port_insert_right(task, stream.port, stream.port, MACH_MSG_TYPE_MAKE_SEND));
@@ -32,7 +32,8 @@ int main(void) {
         mach_port_destroy(task, stream.port);
         NSData *reply = [NSData dataWithContentsOfFile:@".try-surface.reply"];
         uint32_t expected[] = {0x31534656, 320, 180};
-        assert(reply.length == 44 && !memcmp(reply.bytes, expected, sizeof(expected)));
+        assert(reply.length == 48 && !memcmp(reply.bytes, expected, sizeof(expected)));
+        assert(!memcmp((const uint8_t *)reply.bytes + 44, &stream.period, 4));
         assert(!memcmp((const uint8_t *)reply.bytes + sizeof(expected), stream.digest, 32));
     }
     return 0;

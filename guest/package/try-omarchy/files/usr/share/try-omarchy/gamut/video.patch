@@ -40,7 +40,7 @@
 +
 +struct vt_loop {
 +    unsigned width, height;
-+    gint64 deadline, check;
++    gint64 deadline, check, period;
 +    GMappedFile *file;
 +    const struct vt_header *header;
 +    uint32_t order[900];
@@ -158,19 +158,41 @@
 +		g_mapped_file_unref(v->vt.file);
  	g_mutex_clear(&v->lock);
  	for (i = 0; i < 3; ++i) {
-@@ -456,4 +552,37 @@
+@@ -450,4 +546,19 @@
+ }
+ 
++unsigned ms_video_period(struct ms_we_video *video)
++{
++    return video && video->vt.width ? video->vt.period : 0;
++}
++
++const uint8_t *ms_video_surface(struct ms_we_video *video, unsigned *w, unsigned *h, uint64_t *seq)
++{
++    if (!video || !video->vt.width) return NULL;
++    *w = video->vt.width;
++    *h = video->vt.height;
++    *seq = (UINT64_C(1) << 63) |
++        (video->vt.period ? g_get_monotonic_time() / video->vt.period : 0);
++    return video->vt.hash;
++}
++
+ bool ms_we_video_has_new_frame(struct ms_we_video *v, uint64_t last_seq)
+ {
+@@ -456,4 +567,42 @@
  	if (!v)
  		return false;
 +	if (v->vt.deadline && g_get_monotonic_time() >= v->vt.check) {
 +        struct vt_loop *loop = &v->vt;
 +        loop->check = g_get_monotonic_time() + (loop->width ? 1000000 : 150000);
-+        unsigned int meta[11];
++        unsigned int meta[12] = {0};
 +        int fd = open("/mnt/mac/.try-surface.reply", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-+        bool match = fd >= 0 && read(fd, meta, sizeof(meta)) == sizeof(meta) &&
++        ssize_t size = fd >= 0 ? read(fd, meta, sizeof(meta)) : -1;
++        bool match = (size == 44 || size == 48) &&
 +            meta[0] == 0x31534656 && !memcmp(meta + 3, loop->hash, 32) &&
 +            meta[1] && meta[2] && meta[1] <= 4096 && meta[2] <= 4096 && !((meta[1]|meta[2]) & 1);
 +        if (fd >= 0) close(fd);
 +        if (match) {
++            loop->period = meta[11] >= 4166 && meta[11] <= 1000000 ? meta[11] : 0;
 +            loop->width = meta[1];
 +            loop->height = meta[2];
 +            loop->deadline = g_get_monotonic_time() + 2500000;
@@ -179,7 +201,10 @@
 +            if (v->pipe) gst_element_set_state(v->pipe, GST_STATE_PLAYING);
 +        }
 +    }
-+    if (v->vt.width) return true;
++    if (v->vt.width) {
++        if (!v->vt.period || !(last_seq >> 63)) return true;
++        return (uint64_t)(g_get_monotonic_time() / v->vt.period) != (last_seq & (UINT64_MAX >> 1));
++    }
 +    if (v->vt.attempts && g_get_monotonic_time() >= v->vt.poll) {
 +		v->vt.poll = g_get_monotonic_time() + 500000;
 +		--v->vt.attempts;
@@ -196,14 +221,14 @@
 +		return (UINT64_C(1) << 63 | vt_frame(&v->vt)) != last_seq;
  	g_mutex_lock(&v->lock);
  	seq = v->slots[v->ready_idx].seq;
-@@ -469,5 +598,5 @@
+@@ -469,5 +618,5 @@
  	GLint ok = 0;
  
 -	glShaderSource(sh, 1, &src, NULL);
 +	we_shader_source(sh, src);
  	glCompileShader(sh);
  	glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
-@@ -529,5 +658,10 @@
+@@ -529,5 +678,10 @@
  	if (!gl || !gl->ready)
  		return;
 -	if (gl->pbo[0] || gl->pbo[1])
@@ -215,7 +240,7 @@
 +    if (gl->pbo[0] || gl->pbo[1])
  		glDeleteBuffers(2, gl->pbo);
  	if (gl->tex_y)
-@@ -727,5 +861,53 @@
+@@ -727,5 +881,53 @@
  		return;
  
 -	upload_video_planes(v, gl);
@@ -239,7 +264,6 @@
 +            memcpy(gl->live->digest, v->vt.hash, 32);
 +            g_message("VideoToolbox DMA-BUF %ux%u", v->vt.width, v->vt.height);
 +        }
-+        glFinish();
 +        if (!planes_next(gl->live, v->vt.hash)) {
 +            v->vt.width = v->vt.deadline = 0;
 +            if (v->pipe) gst_element_set_state(v->pipe, GST_STATE_PLAYING);
@@ -248,7 +272,8 @@
 +        gl->tex_w = v->vt.width;
 +        gl->tex_h = v->vt.height;
 +        gl->tex_fmt = VFMT_NV12;
-+        gl->last_seq = UINT64_C(1) << 63;
++        gl->last_seq = (UINT64_C(1) << 63) |
++            (v->vt.period ? g_get_monotonic_time() / v->vt.period : 0);
 +    } else if (v->vt.file) {
 +        const struct vt_header *h = v->vt.header;
 +		unsigned frame = vt_frame(&v->vt);
@@ -270,7 +295,7 @@
 +	}
  	glViewport(0, 0, view_w, view_h);
  	glDisable(GL_DEPTH_TEST);
-@@ -756,8 +938,8 @@
+@@ -756,8 +958,8 @@
  
  	glActiveTexture(GL_TEXTURE0);
 -	glBindTexture(GL_TEXTURE_2D, gl->tex_y);
@@ -292,7 +317,20 @@
 +#include "idle.h"
  #include <gio/gio.h>
  #include <gio/gunixsocketaddress.h>
-@@ -63,4 +67,8 @@
+@@ -30,4 +34,5 @@
+ #include "we_scene.h"
+ #include "we_video.h"
++#include "try_direct.h"
+ 
+ #define WALL_DAEMON_APP_ID	MS_APP_ID ".wallpaper"
+@@ -42,4 +47,6 @@
+ /* 单台物理显示器独占的 Layer-Shell 窗口与 OpenGL 渲染上下文状态 */
+ struct wall_mon_view {
++    struct direct_video direct;
++    guint frame_timer;
+ 	struct wall_daemon_state	*st;
+ 	GdkMonitor			*mon;
+@@ -63,4 +70,8 @@
  /* 动态壁纸守护进程全局状态：通过 load_gen 代际号自动丢弃过时的后台加载任务 */
  struct wall_daemon_state {
 +	bool idle, occupied, overview;
@@ -301,7 +339,7 @@
 +	struct ext_idle_notification_v1 *notification;
  	GtkApplication			*app;
  	GSocketService			*ipc_svc;
-@@ -82,4 +90,116 @@
+@@ -82,4 +93,117 @@
  };
  
 +static gboolean on_mon_tick(GtkWidget *w, GdkFrameClock *clk, gpointer data);
@@ -310,7 +348,7 @@
 +{
 +    for (guint i = 0; st->views && i < st->views->len; i++) {
 +        struct wall_mon_view *mv = g_ptr_array_index(st->views, i);
-+        if (!mv->tick_id)
++        if (!mv->tick_id && !mv->frame_timer)
 +            mv->tick_id = gtk_widget_add_tick_callback(mv->gl_area, on_mon_tick, mv, NULL);
 +    }
 +}
@@ -335,6 +373,7 @@
 +                      const char *interface, uint32_t version)
 +{
 +    struct wall_daemon_state *st = data;
++    direct_global(registry, name, interface, version);
 +    if (strcmp(interface, ext_idle_notifier_v1_interface.name) || st->notification)
 +        return;
 +    GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
@@ -418,13 +457,36 @@
 +
  struct scene_prep_job {
  	struct wall_daemon_state	*st;
-@@ -207,4 +327,5 @@
+@@ -207,4 +331,5 @@
  	guint i;
  
 +	wake_views(st);
  	ms_config_load(&st->cfg);
  	ms_wall_ensure_steam_we(&st->cfg, NULL);
-@@ -420,4 +541,9 @@
+@@ -392,5 +517,7 @@
+ 	}
+ 
+-	if (st->video) {
++	if (!st->video) direct_close(&mv->direct);
++    if (st->video && mv->direct.surface && !mv->direct.failed) return TRUE;
++    if (st->video) {
+ 		ms_we_video_render(st->video, &mv->vid_gl, w, h);
+ 	} else if (mv->scene) {
+@@ -409,4 +536,13 @@
+ }
+ 
++static gboolean on_video_deadline(gpointer data)
++{
++    struct wall_mon_view *mv = data;
++    mv->frame_timer = 0;
++    if (on_mon_tick(mv->gl_area, NULL, mv) == G_SOURCE_CONTINUE)
++        mv->tick_id = gtk_widget_add_tick_callback(mv->gl_area, on_mon_tick, mv, NULL);
++    return G_SOURCE_REMOVE;
++}
++
+ static gboolean on_mon_tick(GtkWidget *w, GdkFrameClock *clk, gpointer data)
+ {
+@@ -420,4 +556,9 @@
  
  	promote_pending_video_if_ready(st);
 +	if (st->video && !st->pending_video && (mv->vid_gl.last_seq >> 63) &&
@@ -434,7 +496,33 @@
 +	}
  
  	/* 锁定 Wayland 合成器 VSync 呈现时间戳，消除动画步长抖动 */
-@@ -516,6 +642,9 @@
+@@ -436,6 +577,14 @@
+ 
+ 	if (st->video) {
+-		if (ms_we_video_has_new_frame(st->video, mv->vid_gl.last_seq))
+-			gtk_gl_area_queue_render(GTK_GL_AREA(mv->gl_area));
++		if (ms_we_video_has_new_frame(st->video, mv->vid_gl.last_seq) &&
++            !direct_present(&mv->direct, st->video, GTK_WINDOW(mv->win), &mv->vid_gl.last_seq))
++            gtk_gl_area_queue_render(GTK_GL_AREA(mv->gl_area));
++        unsigned period = ms_video_period(st->video);
++        if (period && mv->direct.surface && !st->pending_video) {
++            gint64 remaining = period - g_get_monotonic_time() % period;
++            mv->frame_timer = g_timeout_add((remaining + 999) / 1000, on_video_deadline, mv);
++            mv->tick_id = 0;
++            return G_SOURCE_REMOVE;
++        }
+ 	} else if (mv->pending_prep || mv->clear_scene || mv->release_vid_gl) {
+ 		gtk_gl_area_queue_render(GTK_GL_AREA(mv->gl_area));
+@@ -464,5 +613,7 @@
+ 	if (!mv)
+ 		return;
+-	if (mv->tick_id && mv->gl_area) {
++	if (mv->frame_timer) g_source_remove(mv->frame_timer);
++    direct_close(&mv->direct);
++    if (mv->tick_id && mv->gl_area) {
+ 		gtk_widget_remove_tick_callback(mv->gl_area, mv->tick_id);
+ 		mv->tick_id = 0;
+@@ -516,6 +667,9 @@
  
  	mv->gl_area = gtk_gl_area_new();
 -	gtk_gl_area_set_allowed_apis(GTK_GL_AREA(mv->gl_area), GDK_GL_API_GL);
@@ -446,15 +534,16 @@
 +	gtk_gl_area_set_required_version(GTK_GL_AREA(mv->gl_area), 3, es ? 0 : 3);
  	gtk_gl_area_set_has_depth_buffer(GTK_GL_AREA(mv->gl_area), FALSE);
  	gtk_gl_area_set_auto_render(GTK_GL_AREA(mv->gl_area), FALSE);
-@@ -691,4 +820,7 @@
+@@ -691,4 +845,8 @@
  		return;
  	st->cleaned_up = true;
 +	if (st->focus_watch) g_source_remove(st->focus_watch);
 +	if (st->notification) ext_idle_notification_v1_destroy(st->notification);
-+	if (st->registry) wl_registry_destroy(st->registry);
++	direct_shutdown();
++    if (st->registry) wl_registry_destroy(st->registry);
  	if (st->guard)
  		g_atomic_int_set(&st->guard->alive, 0);
-@@ -748,4 +880,5 @@
+@@ -748,4 +906,5 @@
  	disp = gdk_display_get_default();
  	if (disp) {
 +		watch_activity(st, disp);
@@ -507,29 +596,24 @@
  	glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
 --- a/Makefile
 +++ b/Makefile
-@@ -21,7 +21,7 @@
- SHOT_SRC := $(GEN_DIR)/wlr-screencopy-unstable-v1-client-protocol.c
+@@ -22,5 +22,5 @@
  ICON_SVG := data/$(APP_ID).svg
  ICON_HDR := $(GEN_DIR)/app_icon_svg.h
 -PROTO_HDRS := $(GAMMA_HDR) $(SHOT_HDR) $(ICON_HDR)
-+PROTO_HDRS := $(GEN_DIR)/idle.h $(GAMMA_HDR) $(SHOT_HDR) $(ICON_HDR)
++PROTO_HDRS := $(GEN_DIR)/viewport.h $(GEN_DIR)/dma.h $(GEN_DIR)/idle.h $(GAMMA_HDR) $(SHOT_HDR) $(ICON_HDR)
  
  CORE_SRCS := src/config.c src/i18n.c src/palette.c src/bar_live.c \
- 	src/render.c src/icons.c \
-@@ -52,9 +52,9 @@
- SAN_FLAGS := -fsanitize=address,undefined
+@@ -53,7 +53,7 @@
  
  REL_OBJS := $(patsubst src/%.c,build/rel/%.o,$(ALL_SRCS)) \
 -	build/rel/gamma_proto.o build/rel/shot_proto.o
-+	build/rel/gamma_proto.o build/rel/shot_proto.o build/rel/idle.o
++	build/rel/gamma_proto.o build/rel/shot_proto.o build/rel/idle.o build/rel/dma.o build/rel/viewport.o
  DBG_OBJS := $(patsubst src/%.c,build/dbg/%.o,$(ALL_SRCS)) \
 -	build/dbg/gamma_proto.o build/dbg/shot_proto.o
-+	build/dbg/gamma_proto.o build/dbg/shot_proto.o build/dbg/idle.o
++	build/dbg/gamma_proto.o build/dbg/shot_proto.o build/dbg/idle.o build/dbg/dma.o build/dbg/viewport.o
  
  all: $(TARGET)
- 
-@@ -176,3 +176,16 @@
- 	rm -rf build $(TARGET)
+@@ -177,2 +177,42 @@
  
  .PHONY: all debug test test-debug test-san check-width install uninstall clean
 +
@@ -545,9 +629,43 @@
 +build/rel/idle.o build/dbg/idle.o: $(GEN_DIR)/idle.c
 +	@mkdir -p $(@D)
 +	$(CC) -std=gnu17 $(PKG_CFLAGS) -c -o $@ $<
++
++DMA_XML := $(shell pkg-config --variable=pkgdatadir wayland-protocols)/stable/linux-dmabuf/linux-dmabuf-v1.xml
++$(GEN_DIR)/dma.h: $(DMA_XML)
++	@mkdir -p $(@D)
++	wayland-scanner client-header $< $@
++
++$(GEN_DIR)/dma.c: $(DMA_XML)
++	@mkdir -p $(@D)
++	wayland-scanner private-code $< $@
++
++build/rel/dma.o build/dbg/dma.o: $(GEN_DIR)/dma.c
++	@mkdir -p $(@D)
++	$(CC) -std=gnu17 $(PKG_CFLAGS) -c -o $@ $<
++
++VIEWPORT_XML := $(shell pkg-config --variable=pkgdatadir wayland-protocols)/stable/viewporter/viewporter.xml
++$(GEN_DIR)/viewport.h: $(VIEWPORT_XML)
++	@mkdir -p $(@D)
++	wayland-scanner client-header $< $@
++
++$(GEN_DIR)/viewport.c: $(VIEWPORT_XML)
++	@mkdir -p $(@D)
++	wayland-scanner private-code $< $@
++
++build/rel/viewport.o build/dbg/viewport.o: $(GEN_DIR)/viewport.c
++	@mkdir -p $(@D)
++	$(CC) -std=gnu17 $(PKG_CFLAGS) -c -o $@ $<
++
 --- a/include/we_video.h
 +++ b/include/we_video.h
-@@ -37,4 +37,5 @@
+@@ -10,4 +10,6 @@
+ /* 不透明的视频解码器句柄（内置 GStreamer playbin3 + appsink，零外部工具） */
+ struct ms_we_video;
++unsigned ms_video_period(struct ms_we_video *video);
++const uint8_t *ms_video_surface(struct ms_we_video *video, unsigned *w, unsigned *h, uint64_t *seq);
+ 
+ /*
+@@ -37,4 +39,5 @@
   */
  struct ms_we_video_gl {
 +	struct video_planes *live;
@@ -555,8 +673,7 @@
  	GLuint		vao;
 --- /dev/null
 +++ b/include/try_planes.h
-@@ -0,0 +1,85 @@
-+#include <poll.h>
+@@ -0,0 +1,110 @@
 +#include <epoxy/egl.h>
 +#include <fcntl.h>
 +#include <sys/ioctl.h>
@@ -568,6 +685,8 @@
 +    uint8_t digest[32];
 +    int fd;
 +    unsigned handles[2], resources[2];
++    unsigned submits;
++    gint64 elapsed, longest;
 +    GLuint textures[2];
 +};
 +
@@ -581,7 +700,9 @@
 +{
 +    EGLDisplay display = eglGetCurrentDisplay();
 +    if (!w || !h || w > 4096 || h > 4096 || ((w | h) & 1)) return false;
-+    if (display == EGL_NO_DISPLAY || !epoxy_has_egl_extension(display, "EGL_EXT_image_dma_buf_import"))
++    if (display == EGL_NO_DISPLAY || !epoxy_has_egl_extension(display, "EGL_EXT_image_dma_buf_import") ||
++        !epoxy_has_egl_extension(display, "EGL_ANDROID_native_fence_sync") ||
++        !epoxy_has_egl_extension(display, "EGL_KHR_wait_sync"))
 +        return false;
 +    p->fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
 +    if (p->fd < 0) return false;
@@ -629,15 +750,232 @@
 +{
 +    uint32_t cmd[7] = {0x000656fe, p->resources[0], p->resources[1]};
 +    memcpy(cmd + 3, token, 16);
++    EGLDisplay display = eglGetCurrentDisplay();
++    EGLSyncKHR release = eglCreateSyncKHR(display, EGL_SYNC_NATIVE_FENCE_ANDROID, NULL);
++    if (!release) return false;
++    glFlush();
++    int fd = eglDupNativeFenceFDANDROID(display, release);
++    eglDestroySyncKHR(display, release);
++    if (fd < 0) return false;
 +    struct drm_virtgpu_execbuffer submit = {
-+        .flags = VIRTGPU_EXECBUF_FENCE_FD_OUT, .size = sizeof(cmd),
-+        .command = (uintptr_t)cmd, .bo_handles = (uintptr_t)p->handles, .num_bo_handles = 2,
-+        .fence_fd = -1
++        .flags = VIRTGPU_EXECBUF_FENCE_FD_IN | VIRTGPU_EXECBUF_FENCE_FD_OUT,
++        .size = sizeof(cmd), .command = (uintptr_t)cmd,
++        .bo_handles = (uintptr_t)p->handles, .num_bo_handles = 2, .fence_fd = fd
 +    };
-+    if (ioctl(p->fd, DRM_IOCTL_VIRTGPU_EXECBUFFER, &submit))
++    gint64 start = g_get_monotonic_time();
++    int result = ioctl(p->fd, DRM_IOCTL_VIRTGPU_EXECBUFFER, &submit);
++    close(fd);
++    if (result || submit.fence_fd < 0) return false;
++    EGLint attrs[] = {EGL_SYNC_NATIVE_FENCE_FD_ANDROID, submit.fence_fd, EGL_NONE};
++    EGLSyncKHR acquire = eglCreateSyncKHR(display, EGL_SYNC_NATIVE_FENCE_ANDROID, attrs);
++    if (!acquire) {
++        close(submit.fence_fd);
 +        return false;
-+    struct pollfd fence = {.fd = submit.fence_fd, .events = POLLIN};
-+    int n = poll(&fence, 1, 100);
-+    close(submit.fence_fd);
-+    return n == 1 && fence.revents == POLLIN;
++    }
++    EGLint ok = eglWaitSyncKHR(display, acquire, 0);
++    eglDestroySyncKHR(display, acquire);
++    gint64 elapsed = g_get_monotonic_time() - start;
++    p->elapsed += elapsed;
++    p->longest = MAX(p->longest, elapsed);
++    if (++p->submits == 300) {
++        g_message("DMA-BUF submit 300 frames mean=%lldus max=%lldus",
++                  (long long)(p->elapsed / 300), (long long)p->longest);
++        p->elapsed = p->longest = p->submits = 0;
++    }
++    return ok == EGL_TRUE;
++}
+--- /dev/null
++++ b/include/try_direct.h
+@@ -0,0 +1,192 @@
++#include "dma.h"
++#include "viewport.h"
++#include <libdrm/virtgpu_drm.h>
++#include <libdrm/drm_fourcc.h>
++#include <sys/ioctl.h>
++
++static struct wl_compositor *compositor;
++static struct wl_subcompositor *subcompositor;
++static struct wp_viewporter *viewporter;
++static struct zwp_linux_dmabuf_v1 *dmabuf;
++
++static void direct_global(struct wl_registry *r, uint32_t id, const char *name, uint32_t v)
++{
++    if (!compositor && !strcmp(name, "wl_compositor"))
++        compositor = wl_registry_bind(r, id, &wl_compositor_interface, 1);
++    if (!subcompositor && !strcmp(name, "wl_subcompositor"))
++        subcompositor = wl_registry_bind(r, id, &wl_subcompositor_interface, 1);
++    if (!viewporter && !strcmp(name, "wp_viewporter"))
++        viewporter = wl_registry_bind(r, id, &wp_viewporter_interface, 1);
++    if (!dmabuf && v >= 3 && !strcmp(name, "zwp_linux_dmabuf_v1"))
++        dmabuf = wl_registry_bind(r, id, &zwp_linux_dmabuf_v1_interface, 3);
++}
++
++static void direct_shutdown(void)
++{
++    if (dmabuf) zwp_linux_dmabuf_v1_destroy(dmabuf);
++    if (viewporter) wp_viewporter_destroy(viewporter);
++    if (subcompositor) wl_subcompositor_destroy(subcompositor);
++    if (compositor) wl_compositor_destroy(compositor);
++}
++
++struct direct_slot {
++    struct direct_video *owner;
++    struct zwp_linux_buffer_params_v1 *params;
++    struct wl_buffer *buffer;
++    unsigned handles[2], resources[2];
++    bool busy;
++};
++
++struct direct_video {
++    struct wl_surface *surface;
++    struct wl_subsurface *sub;
++    struct wp_viewport *viewport;
++    struct direct_slot slots[3];
++    unsigned char hash[32];
++    int fd, fence;
++    guint watch;
++    bool failed;
++    unsigned frames;
++};
++
++static void direct_close(struct direct_video *v)
++{
++    if (!v->surface) return;
++    if (v->watch) {
++        g_source_remove(v->watch);
++        close(v->fence);
++    }
++    wp_viewport_destroy(v->viewport);
++    wl_subsurface_destroy(v->sub);
++    wl_surface_destroy(v->surface);
++    for (unsigned i = 0; i < G_N_ELEMENTS(v->slots); i++) {
++        struct direct_slot *s = &v->slots[i];
++        if (s->params) zwp_linux_buffer_params_v1_destroy(s->params);
++        if (s->buffer) wl_buffer_destroy(s->buffer);
++    }
++    close(v->fd);
++    memset(v, 0, sizeof(*v));
++}
++
++static void direct_release(void *data, struct wl_buffer *buffer)
++{
++    (void)buffer;
++    ((struct direct_slot *)data)->busy = false;
++}
++
++static void direct_created(void *data, struct zwp_linux_buffer_params_v1 *params, struct wl_buffer *b)
++{
++    static const struct wl_buffer_listener listener = {direct_release};
++    struct direct_slot *s = data;
++    s->buffer = b;
++    wl_buffer_add_listener(b, &listener, s);
++    zwp_linux_buffer_params_v1_destroy(params);
++    s->params = NULL;
++}
++
++static void direct_failed(void *data, struct zwp_linux_buffer_params_v1 *params)
++{
++    (void)params;
++    ((struct direct_slot *)data)->owner->failed = true;
++}
++
++static bool direct_open(struct direct_video *v, struct wl_surface *parent,
++                        unsigned w, unsigned h, const uint8_t *hash)
++{
++    static const struct zwp_linux_buffer_params_v1_listener listener = {direct_created, direct_failed};
++    v->fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
++    if (v->fd < 0) return false;
++    memcpy(v->hash, hash, 32);
++    v->surface = wl_compositor_create_surface(compositor);
++    v->sub = wl_subcompositor_get_subsurface(subcompositor, v->surface, parent);
++    wl_subsurface_set_desync(v->sub);
++    v->viewport = wp_viewporter_get_viewport(viewporter, v->surface);
++    struct wl_region *empty = wl_compositor_create_region(compositor);
++    wl_surface_set_input_region(v->surface, empty);
++    wl_region_destroy(empty);
++    for (unsigned j = 0; j < G_N_ELEMENTS(v->slots); j++) {
++        struct direct_slot *s = &v->slots[j];
++        s->owner = v;
++        s->params = zwp_linux_dmabuf_v1_create_params(dmabuf);
++        zwp_linux_buffer_params_v1_add_listener(s->params, &listener, s);
++        for (unsigned i = 0; i < 2; i++) {
++            struct drm_virtgpu_resource_create res = {
++                .target = 2, .format = 64 + i, .bind = 8 | (1u << 20) | (1u << 22),
++                .width = w >> i, .height = h >> i, .depth = 1, .array_size = 1,
++                .size = w * (h >> i), .stride = w
++            };
++            if (ioctl(v->fd, DRM_IOCTL_VIRTGPU_RESOURCE_CREATE, &res)) return false;
++            s->handles[i] = res.bo_handle;
++            s->resources[i] = res.res_handle;
++            struct drm_prime_handle prime = {.handle = res.bo_handle, .flags = DRM_CLOEXEC | DRM_RDWR};
++            if (ioctl(v->fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &prime)) return false;
++            zwp_linux_buffer_params_v1_add(s->params, prime.fd, i, 0, w, 0, 0);
++            close(prime.fd);
++        }
++        zwp_linux_buffer_params_v1_create(s->params, w, h, DRM_FORMAT_NV12, 0);
++    }
++    return true;
++}
++
++static gboolean direct_ready(gint fd, GIOCondition event, gpointer data)
++{
++    struct direct_slot *s = data;
++    struct direct_video *v = s->owner;
++    close(fd);
++    v->watch = 0;
++    if (event != G_IO_IN) {
++        v->failed = true;
++        return G_SOURCE_REMOVE;
++    }
++    wl_surface_attach(v->surface, s->buffer, 0, 0);
++    wl_surface_damage(v->surface, 0, 0, INT32_MAX, INT32_MAX);
++    wl_surface_commit(v->surface);
++    if (++v->frames == 1 || v->frames % 300 == 0)
++        g_message("Wayland NV12 commits=%u", v->frames);
++    return G_SOURCE_REMOVE;
++}
++
++static bool direct_present(struct direct_video *v, struct ms_we_video *video,
++                           GtkWindow *window, uint64_t *seq)
++{
++    unsigned w, h;
++    uint64_t next;
++    const uint8_t *hash = ms_video_surface(video, &w, &h, &next);
++    if (!hash || (v->surface && memcmp(v->hash, hash, 32))) direct_close(v);
++    if (!hash || !dmabuf || !viewporter || !compositor || !subcompositor) return false;
++    if (v->failed) goto fail;
++    GdkSurface *gdk = gtk_native_get_surface(GTK_NATIVE(window));
++    if (!gdk || !GDK_IS_WAYLAND_SURFACE(gdk)) return false;
++    int width = gdk_surface_get_width(gdk), height = gdk_surface_get_height(gdk);
++    if (width < 1 || height < 1) return false;
++    if (!v->surface && !direct_open(v, gdk_wayland_surface_get_wl_surface(gdk), w, h, hash))
++        goto fail;
++    if (v->watch) return true;
++    for (unsigned i = 0; i < G_N_ELEMENTS(v->slots); i++) {
++        struct direct_slot *s = &v->slots[i];
++        if (!s->buffer || s->busy) continue;
++        double scale = MIN((double)w / width, (double)h / height);
++        double cw = width * scale, ch = height * scale;
++        wp_viewport_set_source(v->viewport, wl_fixed_from_double((w-cw)/2),
++            wl_fixed_from_double((h-ch)/2), wl_fixed_from_double(cw), wl_fixed_from_double(ch));
++        wp_viewport_set_destination(v->viewport, width, height);
++        uint32_t cmd[7] = {0x000656fe, s->resources[0], s->resources[1]};
++        memcpy(cmd + 3, hash, 16);
++        struct drm_virtgpu_execbuffer submit = {
++            .flags = VIRTGPU_EXECBUF_FENCE_FD_OUT, .size = sizeof(cmd),
++            .command = (uintptr_t)cmd, .bo_handles = (uintptr_t)s->handles,
++            .num_bo_handles = 2, .fence_fd = -1
++        };
++        if (ioctl(v->fd, DRM_IOCTL_VIRTGPU_EXECBUFFER, &submit)) goto fail;
++        s->busy = true;
++        v->fence = submit.fence_fd;
++        v->watch = g_unix_fd_add(v->fence, G_IO_IN | G_IO_ERR | G_IO_HUP, direct_ready, s);
++        *seq = next;
++        break;
++    }
++    return true;
++fail:
++    direct_close(v);
++    v->failed = true;
++    return false;
 +}

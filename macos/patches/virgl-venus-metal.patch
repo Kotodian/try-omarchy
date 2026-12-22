@@ -529,7 +529,17 @@
 +}
 --- a/src/vrend/vrend_renderer.c
 +++ b/src/vrend/vrend_renderer.c
-@@ -7777,4 +7777,8 @@
+@@ -830,4 +830,9 @@
+ 
+ struct vrend_context {
++#if defined(ENABLE_METAL) && defined(HAVE_EPOXY_EGL_H)
++   void *wall_images[2];
++   uint32_t wall_token[4];
++   unsigned wall_width, wall_height, wall_received, wall_reused;
++#endif
+    char debug_name[64];
+ 
+@@ -7777,4 +7782,8 @@
        virgl_info("gl_version %d - es profile enabled\n", gl_ver);
        vrend_state.use_gles = true;
 +#if defined(ENABLE_METAL) && defined(HAVE_EPOXY_EGL_H)
@@ -538,7 +548,17 @@
 +#endif
        /* for now, makes the rest of the code use the most GLES 3.x like path */
        vrend_state.use_core_profile = true;
-@@ -8846,4 +8850,63 @@
+@@ -8089,4 +8098,9 @@
+ 
+    vrend_clicbs->make_current(ctx->sub->gl_context);
++#if defined(ENABLE_METAL) && defined(HAVE_EPOXY_EGL_H)
++   for (int i = 0; i < 2; i++)
++      if (ctx->wall_images[i])
++         virgl_egl_image_destroy(egl, ctx->wall_images[i]);
++#endif
+    /* reset references on framebuffers */
+    vrend_set_framebuffer_state(ctx, 0, NULL, 0);
+@@ -8846,4 +8860,80 @@
  }
  
 +
@@ -568,19 +588,36 @@
 +         return;
 +   }
 +   unsigned w = planes[0]->base.width0, h = planes[0]->base.height0;
-+   if (w != 2u * planes[1]->base.width0 || h != 2u * planes[1]->base.height0 ||
-+       !vrend_video_next(w, h, args + 2, textures))
++   if (w != 2u * planes[1]->base.width0 || h != 2u * planes[1]->base.height0)
++      return;
++   if (vrend_video_next(w, h, args + 2, textures)) {
++      for (int i = 0; i < 2; i++) {
++         images[i] = virgl_egl_metal_image_from_texture(egl, textures[i]);
++         if (!images[i])
++            goto done;
++      }
++      for (int i = 0; i < 2; i++) {
++         void *old_image = ctx->wall_images[i];
++         ctx->wall_images[i] = images[i];
++         images[i] = old_image;
++      }
++      memcpy(ctx->wall_token, args + 2, sizeof(ctx->wall_token));
++      ctx->wall_width = w;
++      ctx->wall_height = h;
++      ctx->wall_received++;
++   } else if (ctx->wall_width == w && ctx->wall_height == h &&
++              !memcmp(ctx->wall_token, args + 2, sizeof(ctx->wall_token))) {
++      ctx->wall_reused++;
++   } else {
 +      goto done;
-+   for (int i = 0; i < 2; i++) {
-+      images[i] = virgl_egl_metal_image_from_texture(egl, textures[i]);
-+      if (!images[i])
-+         goto done;
 +   }
++   if ((ctx->wall_received + ctx->wall_reused) % 600 == 0)
++      virgl_info("VideoToolbox: received=%u reused=%u\n", ctx->wall_received, ctx->wall_reused);
 +   GLint old;
 +   glGetIntegerv(GL_TEXTURE_BINDING_2D, &old);
 +   for (int i = 0; i < 2; i++) {
 +      glBindTexture(GL_TEXTURE_2D, planes[i]->gl_id);
-+      glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, images[i]);
++      glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, ctx->wall_images[i]);
 +   }
 +   glBindTexture(GL_TEXTURE_2D, old);
 +   glFlush();
@@ -602,7 +639,7 @@
 +
  static int vrend_resource_alloc_texture(struct vrend_resource *gr,
                                          enum virgl_formats format,
-@@ -8855,5 +8918,9 @@
+@@ -8855,5 +8945,9 @@
     struct pipe_resource *pr = &gr->base;
  
 -   const bool format_can_texture_storage = has_feature(feat_texture_storage) &&
@@ -613,7 +650,7 @@
 +        has_feature(feat_texture_storage) &&
          (pr->nr_samples <= 1 || has_feature(feat_storage_multisample)) &&
          (tex_conv_table[format].flags & VIRGL_TEXTURE_CAN_TEXTURE_STORAGE);
-@@ -14106,7 +14173,9 @@
+@@ -14106,7 +14200,9 @@
              return EINVAL;
           }
 -         if (args->plane_count > 1) {

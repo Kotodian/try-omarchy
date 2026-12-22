@@ -28,6 +28,15 @@ def run(script, *args, env=None, check=True):
 
 
 class NiriSession(unittest.TestCase):
+    def test_video_surface_presentation(self):
+        patch = (FILES / "usr/share/try-omarchy/gamut/video.patch").read_text()
+        for token in ("DRM_FORMAT_NV12", "wl_buffer_add_listener", "g_unix_fd_add",
+                      "wl_surface_attach", "eglWaitSyncKHR", "VIRTGPU_EXECBUF_FENCE_FD_IN",
+                      "size == 44 || size == 48", "on_video_deadline"):
+            self.assertIn(token, patch)
+        self.assertNotIn("+        glFinish();", patch)
+        self.assertNotIn("poll(&fence", patch)
+
     def test_niri_offline_dependencies_have_detached_signatures(self):
         manifest = (PACKAGE.parent / "niri-offline.sha256").read_text().splitlines()
         files = {line.split()[1] for line in manifest}
