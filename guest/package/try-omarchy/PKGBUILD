@@ -8,7 +8,7 @@
 
 pkgname=try-omarchy
 pkgver=0.1.0
-pkgrel=60.7
+pkgrel=60.8
 pkgdesc='Mac host integration for Omarchy running in Try Omarchy'
 arch=('aarch64')
 url='https://github.com/omacom/try-omarchy'
@@ -75,7 +75,7 @@ package() {
 }
 
 if [[ -f $startdir/niri-glass ]]; then
-  pkgrel=61.9
+  pkgrel=61.10
   license+=('GPL-3.0-or-later')
   optdepends+=('foot: terminal' 'niri: session manager and IPC client' 'noctalia: desktop shell' 'xwayland-satellite: X11 applications')
 fi

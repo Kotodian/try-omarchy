@@ -99,12 +99,23 @@ if [[ -n ${FAKE_ZSTD_FAIL:-} ]]; then
   exit 1
 fi
 if [[ -n ${FAKE_ZSTD_HALFWAY:-} ]]; then
-  head -c $(($(stat -f %z "$in") / 2)) "$in" >"$out"
+  head -c $(($(/usr/bin/stat -f %z "$in") / 2)) "$in" >"$out"
   sleep 1
 fi
 cp "$in" "$out"
 SH
 printf '#!/bin/sh\nexit 0\n' >"$shims/codesign"
+# Homebrew or Nix can put GNU coreutils first in PATH, where stat -f and cp -c fail.
+cat >"$shims/stat" <<'SH'
+#!/bin/bash
+echo "run-qemu-gpu.test: the launcher ran stat from PATH: $*" >&2
+exit 97
+SH
+cat >"$shims/cp" <<'SH'
+#!/bin/bash
+[[ $1 == -c ]] && { echo "run-qemu-gpu.test: the launcher ran cp -c from PATH" >&2; exit 97; }
+exec /bin/cp "$@"
+SH
 # The launcher sizes the VM from the host. Report a 10-core, 16 GiB Mac, so
 # the result does not depend on the machine running the test.
 cat >"$shims/sysctl" <<'SH'
@@ -115,7 +126,7 @@ case $* in
   *) exec /usr/sbin/sysctl "$@" ;;
 esac
 SH
-chmod 755 "$app/Contents/MacOS/omarchy-vm-helper" "$resources/runtime/bin/zstd" "$shims/codesign" "$shims/sysctl"
+chmod 755 "$app/Contents/MacOS/omarchy-vm-helper" "$resources/runtime/bin/zstd" "$shims/codesign" "$shims/sysctl" "$shims/stat" "$shims/cp"
 
 dd if=/dev/zero of="$resources/guest/omarchy-aarch64-edge.img.zst" bs=1048576 count=4 2>/dev/null
 sha=$(shasum -a 256 "$resources/guest/omarchy-aarch64-edge.img.zst" | cut -d' ' -f1)
@@ -184,9 +195,9 @@ done
 [[ -f $state/shell/disk.img && -f $state/shell/efi-vars.fd && -f $state/shell/vm.json && -f $state/shell-factory/$sha.img ]] ||
   fail "the persistent VM was not created"
 # A dry run never grows the disk.
-[[ $(stat -f %z "$state/shell/disk.img") == 4194304 ]] || fail "a dry run grew the disk"
-[[ $(stat -f %z "$state/shell/efi-vars.fd") == 67108864 ]] || fail "the variable store is not 64 MiB"
-[[ $(stat -f %Lp "$state/shell/disk.img") == 600 && $(stat -f %Lp "$state") == 700 ]] || fail "the VM is not private"
+[[ $(/usr/bin/stat -f %z "$state/shell/disk.img") == 4194304 ]] || fail "a dry run grew the disk"
+[[ $(/usr/bin/stat -f %z "$state/shell/efi-vars.fd") == 67108864 ]] || fail "the variable store is not 64 MiB"
+[[ $(/usr/bin/stat -f %Lp "$state/shell/disk.img") == 600 && $(/usr/bin/stat -f %Lp "$state") == 700 ]] || fail "the VM is not private"
 [[ $(<"$state/.omarchy-qemu-storage") == omarchy-qemu-storage-root-v1 ]] || fail "no storage-root marker"
 qemu_ran && fail "a dry run started QEMU"
 
@@ -304,7 +315,8 @@ mv "$test_root/vm.json" "$state/shell/vm.json"
 
 # --- immersive mode gets one virtio-gpu head per Mac display ------------------------
 output=$(launch)
-assert_contains "$output" "virtio-gpu-gl-pci,id=omarchy-gpu,max_outputs=1,xres=3024,yres=1964,"
+assert_contains "$output" "virtio-gpu-gl-pci,id=omarchy-gpu,max_outputs=1,xres=3024,yres=1964,romfile="
+assert_not_contains "$output" "video=on"
 assert_not_contains "$output" "venus=on"
 output=$(OMARCHY_QEMU_GPU_VENUS=1 launch) && fail "missing Venus runtime launched"
 assert_contains "$output" "Venus requires a bundled Vulkan loader and Metal driver"
@@ -428,7 +440,7 @@ printf 'run-qemu-gpu:v2:%s\n' "$$" >"$alive/.run-qemu-gpu.owner"
 launch_env=(OMARCHY_QEMU_GPU_DRY_RUN=0 OMARCHY_QEMU_GPU_DISK_GIB=1)
 output=$(launch) && fail "the fake QEMU launch succeeded"
 assert_contains "$output" "run-qemu-gpu: QEMU exited before it was ready"
-[[ $(stat -f %z "$state/shell/disk.img") == 1073741824 ]] || fail "the disk was not grown to 1 GiB"
+[[ $(/usr/bin/stat -f %z "$state/shell/disk.img") == 1073741824 ]] || fail "the disk was not grown to 1 GiB"
 [[ ! -e $dead ]] || fail "a stale run directory was kept"
 [[ -d $alive ]] || fail "a live run directory was removed"
 work=$(sed -n 's/.*unix:\/tmp\/\(omarchy-qemu-gpu\.[A-Za-z0-9]*\)\/qmp.sock.*/\1/p' "$test_root/qemu-invocations" | head -1)
@@ -440,7 +452,7 @@ work=$(sed -n 's/.*unix:\/tmp\/\(omarchy-qemu-gpu\.[A-Za-z0-9]*\)\/qmp.sock.*/\1
 : >"$test_root/qemu-executables"
 launch_env=(OMARCHY_QEMU_GPU_DRY_RUN=0 OMARCHY_QEMU_GPU_DISK_GIB=1 OMARCHY_PRODUCT_NAME='Omarchy Installer')
 launch >/dev/null && fail "the fake QEMU launch succeeded"
-[[ $(stat -f %z "$state/shell/disk.img") == 1073741824 ]] || fail "the disk changed size"
+[[ $(/usr/bin/stat -f %z "$state/shell/disk.img") == 1073741824 ]] || fail "the disk changed size"
 product_start=$(head -1 "$test_root/qemu-executables")
 [[ $product_start =~ ^/private/tmp/omarchy-qemu-gpu\.[A-Za-z0-9]{6}/product/Omarchy\ Installer\.app/Contents/MacOS/Omarchy\ Installer\ -\>\ (.*)$ &&
   ${BASH_REMATCH[1]} == "$resources/runtime/bin/Try Omarchy" ]] || fail "QEMU did not start under the product's name: $product_start"
@@ -584,6 +596,42 @@ assert_contains "$output" "cannot release the keyboard from a shortcut"
 launch_env=(OMARCHY_QEMU_GPU_RELEASE_KEY=)
 output=$(launch)
 assert_not_contains "$output" "release-key="
+
+mkdir -p "$resources/runtime/lib"
+printf '/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox\n' \
+  >"$resources/runtime/lib/libvirglrenderer.1.dylib"
+write_qemu 'exact bus 0 matching' 'host-keys must be keycodes' 'media-keys=on|off' 'optional +ctrl, +opt, +shift or +cmd' 'virgl video acceleration'
+launch_env=(OMARCHY_QEMU_GPU_VIDEO=1)
+output=$(launch)
+assert_contains "$output" "virtio-gpu-gl-pci,id=omarchy-gpu,max_outputs=1,xres=3024,yres=1964,video=on,romfile="
+launch_env=(OMARCHY_QEMU_GPU_VIDEO=0)
+output=$(launch)
+assert_contains "$output" "virtio-gpu-gl-pci,id=omarchy-gpu,max_outputs=1,xres=3024,yres=1964,romfile="
+assert_not_contains "$output" "video=on"
+printf 'no video backend\n' >"$resources/runtime/lib/libvirglrenderer.1.dylib"
+launch_env=(OMARCHY_QEMU_GPU_VIDEO=1)
+output=$(launch) && fail "a libvirglrenderer without VideoToolbox was accepted"
+assert_contains "$output" "lacks hardware video acceleration"
+rm -f "$resources/runtime/lib/libvirglrenderer.1.dylib"
+launch_env=(OMARCHY_QEMU_GPU_VIDEO=1)
+output=$(launch) && fail "a runtime missing libvirglrenderer was accepted"
+assert_contains "$output" "lacks hardware video acceleration"
+printf '/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox\n' \
+  >"$resources/runtime/lib/libvirglrenderer.1.dylib"
+write_qemu 'exact bus 0 matching' 'host-keys must be keycodes' 'media-keys=on|off' 'optional +ctrl, +opt, +shift or +cmd'
+launch_env=(OMARCHY_QEMU_GPU_VIDEO=1)
+output=$(launch) && fail "a QEMU without hardware video acceleration was accepted"
+assert_contains "$output" "lacks hardware video acceleration"
+launch_env=(OMARCHY_QEMU_GPU_VIDEO=0)
+output=$(launch)
+assert_not_contains "$output" "video=on"
+rm -f "$resources/runtime/lib/libvirglrenderer.1.dylib"
+for video in 2 yes; do
+  launch_env=(OMARCHY_QEMU_GPU_VIDEO="$video" OMARCHY_QEMU_GPU_STATE_ROOT="$test_root/untouched")
+  output=$(launch) && fail "video acceleration $video was accepted"
+  assert_contains "$output" "OMARCHY_QEMU_GPU_VIDEO must be 0 or 1"
+  [[ ! -e $test_root/untouched ]] || fail "video acceleration $video touched storage"
+done
 
 launch_env=(OMARCHY_QEMU_GPU_FIDO_DEVICE=0x2a)
 output=$(launch)

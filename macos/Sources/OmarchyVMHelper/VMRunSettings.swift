@@ -1,5 +1,4 @@
 import AppKit
-import ApplicationServices
 import Foundation
 import TryOmarchyKitClient
 
@@ -21,6 +20,7 @@ struct VMRunLaunchSettings {
         FullscreenLaunchConfiguration.immersiveEnvironmentKey,
         FullscreenLaunchConfiguration.notchEnvironmentKey,
         FullscreenLaunchConfiguration.displaysEnvironmentKey,
+        VideoAccelerationLaunchConfiguration.environmentKey,
         VMResourceLaunchConfiguration.memoryEnvironmentKey,
         VMResourceLaunchConfiguration.cpuEnvironmentKey,
         VMResourceLaunchConfiguration.diskEnvironmentKey,
@@ -125,6 +125,10 @@ struct VMRunLaunchSettings {
             baseEnvironment: resolved,
             preferences: KeyboardRoutingPreferenceStore(storage: stored).load()
         ).environment
+        resolved = VideoAccelerationLaunchConfiguration.make(
+            baseEnvironment: resolved,
+            preferences: VideoAccelerationPreferenceStore(storage: stored).load()
+        ).environment
         if let resources = VMResourcePreferenceStore(storage: stored).load() {
             resolved = VMResourceLaunchConfiguration.make(
                 baseEnvironment: resolved, preferences: resources, limits: limits
@@ -224,6 +228,7 @@ final class VMRunSettingsWindow {
         let networkStore = VMNetworkPreferenceStore(storage: settings)
         let fullscreenStore = FullscreenPreferenceStore(storage: settings)
         let keyboardRoutingStore = KeyboardRoutingPreferenceStore(storage: settings)
+        let videoAccelerationStore = VideoAccelerationPreferenceStore(storage: settings)
         let resourceStore = VMResourcePreferenceStore(storage: settings)
         let limits = VMResourceLimits.current
         let homeDirectory = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
@@ -237,16 +242,14 @@ final class VMRunSettingsWindow {
             return StorageLocationMenuState.make(preference: preference, metrics: nil, homeDirectory: homeDirectory)
         }
         let window = StartMenuWindow(
-            accessibilityStatus: { AXIsProcessTrusted() },
+            accessibilityStatus: { AccessibilityTrust.state() },
             microphoneStatus: { MicrophonePreflight.authorizationState() },
             cameraStatus: { CameraPreflight.authorizationState() },
             requestAccessibility: {
-                guard !AXIsProcessTrusted() else { return }
-                let promptKey = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-                _ = AXIsProcessTrustedWithOptions([promptKey: true] as CFDictionary)
-                guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-                else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { NSWorkspace.shared.open(url) }
+                guard !AccessibilityTrust.isTrustedForAllApplications() else { return }
+                _ = AccessibilityTrust.promptForAllApplications()
+                let settingsURL = AccessibilityTrust.settingsURL
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { NSWorkspace.shared.open(settingsURL) }
             },
             requestMicrophone: { MicrophonePreflight.requestAccess(completion: $0) },
             requestCamera: { CameraPreflight.requestAccess(completion: $0) },
@@ -264,6 +267,7 @@ final class VMRunSettingsWindow {
                 try? VMNetworkPreferenceStore(storage: settings).save(VMNetworkPreferences())
                 FullscreenPreferenceStore(storage: settings).save(.defaults)
                 KeyboardRoutingPreferenceStore(storage: settings).save(.defaults)
+                VideoAccelerationPreferenceStore(storage: settings).save(.defaults)
                 VMResourcePreferenceStore(storage: settings).clear()
             },
             sharedFolderStatus: {
@@ -303,6 +307,10 @@ final class VMRunSettingsWindow {
             resourceLimits: limits,
             minimumDiskGiB: { Self.minimumDiskGiB(stateRoot: stateRoot) },
             saveResources: { resourceStore.save($0) },
+            videoAcceleration: { videoAccelerationStore.load().isEnabled },
+            setVideoAcceleration: { isEnabled in
+                videoAccelerationStore.save(VideoAccelerationPreferences(isEnabled: isEnabled))
+            },
             networkPreferences: { networkStore.load() },
             saveNetworkPreferences: { preferences in
                 do { try networkStore.save(preferences); return nil } catch { return error.localizedDescription }
@@ -329,6 +337,7 @@ final class VMRunSettingsWindow {
             keyboardRouting: { keyboardRoutingStore.load() },
             saveKeyboardRouting: { keyboardRoutingStore.save($0) },
             usesAllDisplays: { fullscreenStore.load().usesAllDisplays },
+            displaysHaveSeparateSpaces: { NSScreen.screensHaveSeparateSpaces },
             setUsesAllDisplays: { usesAllDisplays in
                 var preferences = fullscreenStore.load()
                 preferences.usesAllDisplays = usesAllDisplays

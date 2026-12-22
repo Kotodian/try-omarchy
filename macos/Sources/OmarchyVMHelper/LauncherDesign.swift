@@ -123,6 +123,7 @@ struct SettingRow<Trailing: View>: View {
     let title: String
     var badge: String?
     var detail: [String]
+    var detailLineLimit: Int?
     var warning: String?
     var trailing: Trailing
 
@@ -131,6 +132,7 @@ struct SettingRow<Trailing: View>: View {
         title: String,
         badge: String? = nil,
         detail: [String],
+        detailLineLimit: Int? = 2,
         warning: String? = nil,
         @ViewBuilder trailing: () -> Trailing
     ) {
@@ -138,6 +140,7 @@ struct SettingRow<Trailing: View>: View {
         self.title = title
         self.badge = badge
         self.detail = detail
+        self.detailLineLimit = detailLineLimit
         self.warning = warning
         self.trailing = trailing()
     }
@@ -155,12 +158,13 @@ struct SettingRow<Trailing: View>: View {
                         .font(.subheadline)
                         .foregroundStyle(.orange)
                         .labelStyle(CompactLabelStyle())
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(detail, id: \.self) { line in
                     Text(line)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(detailLineLimit)
                         .truncationMode(.middle)
                         .fixedSize(horizontal: false, vertical: true)
                 }

@@ -76,6 +76,9 @@ only after a flush, so VirGL flushes context 0 after each upload. VirGL leaves
 capability bit 19 clear: Mesa 26.3 reads it as support for GBM format and layout
 queries, which a Mac has no GBM to answer. The guest runs
 Omarchy's own aarch64 Hyprland package unpatched.
+
+Video decoding and encoding use the CPU by default (`OMARCHY_QEMU_GPU_VIDEO=0`). Turning on the Beta **Video Acceleration** setting sets `OMARCHY_QEMU_GPU_VIDEO=1` and starts `virtio-gpu-gl-pci` with `video=on`. Guest Mesa VA-API (`virtio_gpu_drv_video.so`) then forwards H.264 and HEVC decoding and encoding through `virglrenderer` to macOS VideoToolbox.
+
 Storage, networking, audio, and input use their matching
 QEMU virtual devices and host backends.
 The edk2 firmware has no virtio keyboard driver, so the VM also has a USB keyboard on an xHCI controller for the firmware and Limine's menu. QEMU sends keys to the USB keyboard until Linux starts its virtio keyboard driver, and to the virtio keyboard after that. Each reset hands the keys back to the USB keyboard.
@@ -154,14 +157,16 @@ One small host-integration channel sits beside those devices. A virtio-serial
 port (`dev.tryomarchy.clipboard`) carries newline-delimited JSON between a
 Swift bridge on the Mac, which watches the `NSPasteboard` change count, and a
 Python agent in the Omarchy session, which uses wl-clipboard's data-control
-protocol. Text and PNG payloads flow both ways; each side remembers the
+protocol. The guest drains the watcher pipe without storing its contents before it requests the preferred clipboard format.
+Text and PNG payloads flow both ways; each side remembers the
 fingerprint of what it last wrote so the immediate echo is dropped. The marker
 is cleared as soon as the other side moves on to new content, and expires after
 a couple of seconds regardless, so a genuine repeat of the same content still flows.
 
 A separate virtio-serial port (`dev.tryomarchy.camera`) carries fixed-size
-1280×720 NV12 frames from an AVFoundation bridge in the signed Mac helper. The
-guest feeds those frames into an exclusive-capabilities `v4l2loopback` device,
+1280×720 NV12 frames from an AVFoundation bridge in the signed Mac helper.
+The helper packs the two pixel planes directly into each outgoing frame, skipping row padding.
+The guest feeds those frames into an exclusive-capabilities `v4l2loopback` device,
 `/dev/video42`, labeled **Mac Camera**. The guest subscribes to the loopback
 driver's client-usage events and requests capture only while a Linux application
 is reading the camera. Camera permission, capture failure, or device removal is

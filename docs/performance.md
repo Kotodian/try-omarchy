@@ -55,6 +55,10 @@ Pulse event with a `pactl` query feeds on its own clients the same way: a
 user script doing so held the three daemons at about 70 % of a core and QEMU
 at 154 %.
 
+## Large clipboard images
+
+Linux accepts up to 32 KiB per write to the clipboard port. The guest sends each part from the same encoded message, so copying a large image to the Mac needs just one send buffer.
+
 ## Reproducible resource measurements
 
 `scripts/profile-process.py` reads interval CPU counters and memory accounting on
@@ -282,18 +286,7 @@ not sleep/wake, physical audio, or long-session certification.
 
 ### Video acceleration
 
-FFmpeg lists VA-API among its compiled methods, and initializing the guest's
-`/dev/dri/renderD128` VA-API device succeeds. Neither proves codec acceleration.
-Querying the actual VA-API 1.24 profiles returned only `VAProfileNone (-1)` with
-`VAEntrypointVideoProc (10)`, with no codec decode profiles. Those constants are
-defined in the [primary libva API](https://github.com/intel/libva/blob/master/va/va.h).
-`vainfo` was not installed; the check called libva's profile/entrypoint APIs
-directly instead. The current VirGL build also explicitly has `video=false`.
-
-Hardware video decoding is consequently unavailable through this VA-API path.
-Adding reliable host video acceleration requires a supported guest/host bridge;
-enabling a browser flag or declaring graphics accelerated does not supply one.
-Video playback CPU, dropped frames, and battery cost need separate measurements.
+By default (`OMARCHY_QEMU_GPU_VIDEO=0`), the guest VA-API device (`/dev/dri/renderD128`) exposes only `VAProfileNone` with no codec profiles, so video decoding and encoding run on the CPU. Enabling the Beta **Video Acceleration** setting (`OMARCHY_QEMU_GPU_VIDEO=1`) forwards guest H.264 and HEVC VA-API decoding and encoding through macOS VideoToolbox. Playback CPU, dropped frames, and battery cost need separate measurements.
 
 ### Verification and remaining work
 

@@ -164,7 +164,7 @@ require_free_space() { # path bytes
 # token. The app's folder picker applies the same rules
 # (StorageLocationPolicy.hasValidRootMarker, StorageMarkerAgreementTests).
 valid_root_marker() { # path
-  [[ -f $1 && ! -L $1 && $(stat -f %u "$1") == "$(id -u)" && $(stat -f %Lp "$1") == 600 &&
+  [[ -f $1 && ! -L $1 && $(/usr/bin/stat -f %u "$1") == "$(id -u)" && $(/usr/bin/stat -f %Lp "$1") == 600 &&
     $(<"$1") == omarchy-qemu-storage-root-v1 ]]
 }
 
@@ -180,7 +180,7 @@ open_storage() {
   mkdir -p "$state_root"
   chmod 700 "$state_root"
   state_root=$(cd "$state_root" && pwd -P)
-  [[ $(stat -f %u "$state_root") == "$(id -u)" ]] || fail "the VM storage folder is not owned by this user: $state_root"
+  [[ $(/usr/bin/stat -f %u "$state_root") == "$(id -u)" ]] || fail "the VM storage folder is not owned by this user: $state_root"
 
   # VM disks are sparse APFS clones; other filesystems would allocate every byte.
   filesystem=$(volume_filesystem "$state_root") || filesystem=''
@@ -382,7 +382,7 @@ if [[ -n $shared_folder ]]; then
   # never saw, so validate the canonical path before it goes into -fsdev.
   [[ $shared_folder != *$'\n'* && $shared_folder != *$'\r'* && $shared_folder != *,* ]] ||
     fail "shared folder resolves to a path with an unsupported character: $shared_folder"
-  [[ $(stat -f %u "$shared_folder") == "$(id -u)" ]] || fail "shared folder must be owned by this user: $shared_folder"
+  [[ $(/usr/bin/stat -f %u "$shared_folder") == "$(id -u)" ]] || fail "shared folder must be owned by this user: $shared_folder"
   home_dir=$(cd "$HOME" 2>/dev/null && pwd -P || true)
   case $shared_folder in
     / | /Users | /private | /private/tmp | /tmp | /System | /Library | /Applications | /Volumes)
@@ -574,6 +574,26 @@ if [[ $immersive == on && ${OMARCHY_QEMU_GPU_DISPLAYS:-0} == 1 ]]; then
   fi
 fi
 
+case ${OMARCHY_QEMU_GPU_VIDEO:-0} in
+  0) gpu_video="" ;;
+  1) gpu_video="video=on," ;;
+  *) fail "OMARCHY_QEMU_GPU_VIDEO must be 0 or 1" ;;
+esac
+if [[ -n $gpu_video ]]; then
+  LC_ALL=C grep -aFq 'virgl video acceleration' "$qemu_bin" ||
+    fail "the bundled QEMU lacks hardware video acceleration; run make runtime"
+  virgl_video_linked=0
+  for virgl_lib in "$resources_dir/runtime/lib"/libvirglrenderer*.dylib; do
+    [[ -f $virgl_lib ]] || continue
+    if LC_ALL=C grep -aFq 'VideoToolbox.framework' "$virgl_lib"; then
+      virgl_video_linked=1
+      break
+    fi
+  done
+  ((virgl_video_linked)) ||
+    fail "the bundled QEMU lacks hardware video acceleration; run make runtime"
+fi
+
 open_storage
 if [[ $storage_mode == reset ]]; then
   reset_vm
@@ -593,7 +613,7 @@ prepare_factory_disk() {
   [[ -f $factory_disk ]] && return 0
   if [[ -n $shared_factory ]]; then
     local shared="$shared_factory/$factory_identity.img"
-    if [[ -f $shared && ! -L $shared ]] && cp -c "$shared" "$factory_disk.partial" 2>/dev/null; then
+    if [[ -f $shared && ! -L $shared ]] && /bin/cp -c "$shared" "$factory_disk.partial" 2>/dev/null; then
       mv -f "$factory_disk.partial" "$factory_disk"
       return 0
     fi
@@ -621,7 +641,7 @@ prepare_factory_disk() {
     ((available >= 1073741824)) || fail "not enough free space to prepare the Omarchy VM; free up some space and launch again"
     fail "could not decompress the factory disk"
   fi
-  [[ $(stat -f %z "$factory_disk.partial") == "$disk_bytes" ]] || fail "the factory disk has the wrong size"
+  [[ $(/usr/bin/stat -f %z "$factory_disk.partial") == "$disk_bytes" ]] || fail "the factory disk has the wrong size"
   chmod 600 "$factory_disk.partial"
   echo '[qemu-gpu] Launch phase: finishing' >&2
   # zstd leaves much of the filesystem's free space allocated on APFS where
@@ -637,7 +657,7 @@ decompress_factory_disk() {
   "$zstd_bin" -q -d --sparse -f "$compressed" -o "$factory_disk.partial" &
   decompress_pid=$!
   while kill -0 "$decompress_pid" 2>/dev/null; do
-    size=$(stat -f %z "$factory_disk.partial" 2>/dev/null) || size=0
+    size=$(/usr/bin/stat -f %z "$factory_disk.partial" 2>/dev/null) || size=0
     percent=$((size * 100 / disk_bytes))
     if ((percent > reported && percent < 100)); then
       echo "[qemu-gpu] Launch progress: $percent" >&2
@@ -652,7 +672,7 @@ decompress_factory_disk() {
 
 new_disk() { # destination
   prepare_factory_disk
-  cp -c "$factory_disk" "$1" 2>/dev/null || fail "could not clone the factory disk (the VM storage must be on APFS)"
+  /bin/cp -c "$factory_disk" "$1" 2>/dev/null || fail "could not clone the factory disk (the VM storage must be on APFS)"
   chmod 600 "$1"
 }
 
@@ -668,7 +688,7 @@ reap_stale_work_dirs() {
   local candidate marker launcher_pid qemu_pid_file stale_qemu_pid live
   live=$(ps -U "$(id -u)" -o pid= 2>/dev/null) || return 0
   for candidate in /private/tmp/omarchy-qemu-gpu.??????; do
-    [[ -d $candidate && ! -L $candidate && $(stat -f %u "$candidate") == "$(id -u)" ]] || continue
+    [[ -d $candidate && ! -L $candidate && $(/usr/bin/stat -f %u "$candidate") == "$(id -u)" ]] || continue
     marker="$candidate/.run-qemu-gpu.owner"
     [[ -f $marker && ! -L $marker && $(<"$marker") =~ ^run-qemu-gpu:v2:([0-9]+)$ ]] || continue
     launcher_pid=${BASH_REMATCH[1]}
@@ -790,7 +810,7 @@ fi
 # btrfs to fill the disk at boot (try-omarchy-grow-root.service).
 if [[ -n $disk_capacity_gib ]]; then
   wanted=$((disk_capacity_gib * 1073741824))
-  current=$(stat -f %z "$working_disk")
+  current=$(/usr/bin/stat -f %z "$working_disk")
   # Disks never shrink; a setting below the current size keeps the disk as is.
   if ((wanted > current && !dry_run)); then
     # dd with count=0 sets the length at the seek offset: a sparse extension.
@@ -868,7 +888,7 @@ qemu_args=(
   -qmp "unix:$qmp_socket,server=on,wait=off"
   -drive "if=none,id=omarchy-root,file=${working_disk//,/,,},format=raw,media=disk,cache=writeback"
   -device 'virtio-blk-pci,drive=omarchy-root,serial=omarchy-root,bootindex=0'
-  -device "virtio-gpu-gl-pci,id=omarchy-gpu,max_outputs=$display_count,xres=$gpu_xres,yres=$gpu_yres,romfile=$gpu_features"
+  -device "virtio-gpu-gl-pci,id=omarchy-gpu,max_outputs=$display_count,xres=$gpu_xres,yres=$gpu_yres,${gpu_video}romfile=$gpu_features"
   -display "cocoa,gl=$display_gl,show-cursor=on,zoom-to-fit=on,full-screen=$full_screen,full-grab=on,immersive=$immersive,swap-opt-cmd=off$cocoa_host_keys$cocoa_media_keys$cocoa_release_key"
   -device 'virtio-keyboard-pci,romfile='
   -device 'virtio-tablet-pci,romfile='
