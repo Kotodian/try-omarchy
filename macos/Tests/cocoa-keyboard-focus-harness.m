@@ -58,6 +58,12 @@ enum { kCGEventKeyDown = 10, kCGEventKeyUp = 11,
 + (instancetype)eventWithCGEvent:(CGEventRef)event { return [NSEvent new]; }
 @end
 
+static BOOL valid, enabled;
+static int attempts, releases;
+#define CFMachPortIsValid(port) valid
+#define CGEventTapIsEnabled(port) enabled
+#define CFRelease(port) (releases++)
+
 @interface FocusView : NSObject {
 @public
     BOOL isMouseGrabbed;
@@ -65,6 +71,7 @@ enum { kCGEventKeyDown = 10, kCGEventKeyUp = 11,
     BOOL guestButtonsDown;
     int handledEvents;
     int reenabledTaps;
+    void *eventsTap;
 }
 @property(strong) FocusWindow *window;
 - (BOOL)isKeyboardCaptured;
@@ -74,6 +81,7 @@ enum { kCGEventKeyDown = 10, kCGEventKeyUp = 11,
 - (void)reenableEventTap;
 @end
 @implementation FocusView
+- (void)setFullGrab:(id)sender { attempts++; }
 /* CAPTURE */
 - (void)ungrabMouse { isMouseGrabbed = NO; guestButtonsDown = NO; }
 - (void)raiseAllKeys { guestKeysDown = NO; }
@@ -97,6 +105,23 @@ int main(void)
     @autoreleasepool {
         NSApp = [FocusApplication new];
         FocusView *view = [FocusView new];
+        [view restoreFullGrab];
+        assert(attempts == 0);
+        full_grab_enabled = YES;
+        [view restoreFullGrab];
+        [view restoreFullGrab];
+        assert(attempts == 2);
+        view->eventsTap = &attempts;
+        valid = enabled = YES;
+        [view restoreFullGrab];
+        assert(attempts == 2 && view->reenabledTaps == 0);
+        enabled = NO;
+        [view restoreFullGrab];
+        assert(attempts == 2 && view->reenabledTaps == 1);
+        valid = NO;
+        [view restoreFullGrab];
+        assert(attempts == 3 && releases == 1 && !view->eventsTap);
+        view->reenabledTaps = 0;
         view.window = [FocusWindow new];
         FocusProcess *foreground = [FocusProcess new];
         [FocusWorkspace sharedWorkspace].frontmostApplication = foreground;

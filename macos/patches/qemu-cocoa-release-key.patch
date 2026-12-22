@@ -21,7 +21,7 @@ diff --git a/qapi/ui.json b/qapi/ui.json
 index 04fecbb..59b897e 100644
 --- a/qapi/ui.json
 +++ b/qapi/ui.json
-@@ -1451,6 +1451,11 @@
+@@ -1451,6 +1452,11 @@
  #     only while exactly those modifiers are held: +ctrl, +opt, +shift
  #     and +cmd.  (default: none)
  #
@@ -33,7 +33,7 @@ index 04fecbb..59b897e 100644
  # @media-keys: Send the Mac's media transport keys (previous,
  #     play/pause, next) to the guest while full grab captures the
  #     keyboard.  Volume keys always stay with macOS.  (default: off)
-@@ -1477,6 +1482,7 @@
+@@ -1477,6 +1483,7 @@
        '*left-command-key': 'bool',
        '*full-grab': 'bool',
        '*host-keys': 'str',
@@ -45,7 +45,7 @@ diff --git a/qemu-options.hx b/qemu-options.hx
 index 9f856ef..5be5ad0 100644
 --- a/qemu-options.hx
 +++ b/qemu-options.hx
-@@ -2259,7 +2259,8 @@ DEF("display", HAS_ARG, QEMU_OPTION_display,
+@@ -2259,7 +2260,8 @@ DEF("display", HAS_ARG, QEMU_OPTION_display,
  #endif
  #if defined(CONFIG_COCOA)
      "-display cocoa[,full-grab=on|off][,immersive=on|off][,swap-opt-cmd=on|off]\n"
@@ -59,15 +59,16 @@ diff --git a/ui/cocoa.m b/ui/cocoa.m
 index 8486f01..4ab4c91 100644
 --- a/ui/cocoa.m
 +++ b/ui/cocoa.m
-@@ -853,6 +853,7 @@ - (bool) handleEventLocked:(NSEvent *)event;
+@@ -853,6 +853,8 @@ - (bool) handleEventLocked:(NSEvent *)event;
  - (void) notifyMouseModeChange;
  - (BOOL) isMouseGrabbed;
  - (BOOL) isKeyboardCaptured;
++- (void) restoreFullGrab;
 +- (void) setKeyboardReleased:(bool)released;
  - (BOOL) capsLockTapHandlesKeys;
  - (void) capsLockInputSourceChanged;
  - (void) capsLockWindowActivated;
-@@ -1237,6 +1238,16 @@ static void cocoa_pinch_vm_change(void *opaque, bool running, RunState state)
+@@ -1237,6 +1239,16 @@ static void cocoa_pinch_vm_change(void *opaque, bool running, RunState state)
  static unsigned cocoa_host_shortcut_count;
  static bool cocoa_host_shortcut_held[256];
  
@@ -84,7 +85,7 @@ index 8486f01..4ab4c91 100644
  /*
   * Parse "a:b+ctrl:c+opt+cmd" (keycodes 0-255): bare keycodes into
   * host_keys, keycodes with modifiers into shortcuts. False if malformed.
-@@ -1349,6 +1360,49 @@ static bool cocoa_host_shortcut_event(unsigned keycode,
+@@ -1349,6 +1361,49 @@ static bool cocoa_host_shortcut_event(unsigned keycode,
      return false;
  }
  
@@ -134,7 +135,7 @@ index 8486f01..4ab4c91 100644
  static bool cocoa_is_host_key(CGKeyCode keycode)
  {
      return keycode < 256 && cocoa_host_keys[keycode];
-@@ -1439,6 +1493,30 @@ static CGEventRef handleTapEvent(CGEventTapProxy proxy, CGEventType type, CGEven
+@@ -1439,6 +1494,30 @@ static CGEventRef handleTapEvent(CGEventTapProxy proxy, CGEventType type, CGEven
          return cgEvent;
      }
  
@@ -165,7 +166,7 @@ index 8486f01..4ab4c91 100644
      NSEvent *event = [NSEvent eventWithCGEvent:cgEvent];
      if (getenv("TRYOMARCHY_INPUT_OBSERVE_ONLY")) {
          [view isKeyboardCaptured];
-@@ -2716,9 +2794,20 @@ - (bool) handleEventLocked:(NSEvent *)event
+@@ -2716,9 +2795,20 @@ - (bool) handleEventLocked:(NSEvent *)event
                  }
              }
              return true;
@@ -187,7 +188,7 @@ index 8486f01..4ab4c91 100644
              // Keep Command chords with the host unless the focused guest
              // captured the keyboard.
              if (![self isKeyboardCaptured] &&
-@@ -2749,8 +2838,11 @@ - (bool) handleEventLocked:(NSEvent *)event
+@@ -2749,8 +2839,11 @@ - (bool) handleEventLocked:(NSEvent *)event
                              [self selectConsoleLocked:key - '0' - 1]; /* ascii math */
                              return true;
  
@@ -200,7 +201,7 @@ index 8486f01..4ab4c91 100644
                              [self ungrabMouse];
                              return true;
                      }
-@@ -2763,9 +2855,17 @@ - (bool) handleEventLocked:(NSEvent *)event
+@@ -2763,9 +2856,17 @@ - (bool) handleEventLocked:(NSEvent *)event
                  [self handleMonitorInput: event];
              }
              return true;
@@ -219,7 +220,7 @@ index 8486f01..4ab4c91 100644
              if (cocoa_is_host_key([event keyCode])) {
                  return false;
              }
-@@ -2775,9 +2875,11 @@ - (bool) handleEventLocked:(NSEvent *)event
+@@ -2775,9 +2876,11 @@ - (bool) handleEventLocked:(NSEvent *)event
              }
  
              // don't pass the guest a spurious key-up if we treated this
@@ -233,7 +234,7 @@ index 8486f01..4ab4c91 100644
                  return true;
              }
  
-@@ -2785,6 +2887,7 @@ - (bool) handleEventLocked:(NSEvent *)event
+@@ -2785,6 +2888,7 @@ - (bool) handleEventLocked:(NSEvent *)event
                  qkbd_state_key_event(kbd, keycode, false);
              }
              return true;
@@ -241,7 +242,7 @@ index 8486f01..4ab4c91 100644
          case NSEventTypeMagnify:
              return [self handlePinchLocked:event];
          case NSEventTypeScrollWheel:
-@@ -3004,16 +3107,19 @@ - (void) mouseMoved:(NSEvent *)event
+@@ -3004,16 +3108,19 @@ - (void) mouseMoved:(NSEvent *)event
  
  - (void) mouseDown:(NSEvent *)event
  {
@@ -261,7 +262,7 @@ index 8486f01..4ab4c91 100644
      [self handleMouseEvent:event button:INPUT_BUTTON_MIDDLE down:true];
  }
  
-@@ -3056,7 +3162,11 @@ - (void) grabMouse
+@@ -3056,7 +3163,11 @@ - (void) grabMouse
  {
      COCOA_DEBUG("QemuCocoaView: grabMouse\n");
  
@@ -274,7 +275,7 @@ index 8486f01..4ab4c91 100644
      [self hideCursor];
      CGAssociateMouseAndMouseCursorPosition(isAbsoluteEnabled);
      isMouseGrabbed = TRUE; // while isMouseGrabbed = TRUE, QemuCocoaApp sends all events to [cocoaView handleEvent:]
-@@ -3114,19 +3224,20 @@ - (BOOL) isKeyboardCaptured
+@@ -3114,19 +3225,20 @@ - (BOOL) isKeyboardCaptured
      /* Any head's window: the keyboard is one, whichever display has it. */
      BOOL keyWindow = cocoa_head_window_is_key();
      BOOL captured = foregroundPID == getpid() && keyWindow &&
@@ -299,10 +300,28 @@ index 8486f01..4ab4c91 100644
              lastForegroundPID = foregroundPID;
              lastState = state;
          }
-@@ -3134,6 +3245,25 @@ - (BOOL) isKeyboardCaptured
+@@ -3134,6 +3246,43 @@ - (BOOL) isKeyboardCaptured
      return captured;
  }
  
++- (void) restoreFullGrab
++{
++    if (!full_grab_enabled) {
++        return;
++    }
++    if (eventsTap && CFMachPortIsValid(eventsTap)) {
++        if (!CGEventTapIsEnabled(eventsTap)) {
++            [self reenableEventTap];
++        }
++        return;
++    }
++    if (eventsTap) {
++        CFRelease(eventsTap);
++        eventsTap = NULL;
++    }
++    [self setFullGrab:nil];
++}
++
 +/*
 + * Released, full grab lets every key through to macOS until the VM is
 + * focused again: the app becomes active, the view is clicked or the release
@@ -325,15 +344,25 @@ index 8486f01..4ab4c91 100644
  /* The full-grab tap handles Caps Lock key events while it captures the keyboard. */
  - (BOOL) capsLockTapHandlesKeys
  {
-@@ -3509,6 +3639,7 @@ - (void)windowDidBecomeKey:(NSNotification *)notification
+@@ -3509,6 +3658,8 @@ - (void)windowDidBecomeKey:(NSNotification *)notification
  
  - (void)applicationDidBecomeActive:(NSNotification *)notification
  {
 +    keyboard_released = false;
++    [cocoaView restoreFullGrab];
      for (unsigned i = 0; i < head_count; i++) {
          [heads[i].view updateNotchLevel];
          cocoa_enter_full_screen(i);
-@@ -4872,6 +5003,15 @@ static void cocoa_display_init(DisplayState *ds, DisplayOptions *opts)
+@@ -3618,7 +3769,7 @@
+ - (void) setFullGrab:(id)sender
+ {
+     COCOA_DEBUG("QemuCocoaAppController: setFullGrab\n");
+ 
+-    [cocoaView setFullGrab:sender];
++    [cocoaView restoreFullGrab];
+ }
+ 
+@@ -4872,6 +5023,15 @@ static void cocoa_display_init(DisplayState *ds, DisplayOptions *opts)
                       "optional +ctrl, +opt, +shift or +cmd, separated by ':'");
          exit(1);
      }

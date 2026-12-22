@@ -98,6 +98,7 @@ Full grab keeps every key with Omarchy while its window is key, including Comman
 - QEMU reserves Control–Option–G to release its mouse grab, and Omarchy binds nothing to it. Keyboard capture doesn't follow the mouse grab, so on its own it released nothing that mattered.
 - Released, Command and every other shortcut go to macOS. Ordinary typing still reaches Omarchy while its window is focused. Keys Omarchy holds are let go, as when focus leaves.
 - Capture returns when Try Omarchy becomes the active app again, when the Omarchy view is clicked, or when the shortcut is pressed again.
+- When Try Omarchy becomes active, it retries system shortcut capture if Accessibility was unavailable at startup or macOS invalidated the event tap. An active tap stays in place.
 - The Keyboard sheet's **Release keyboard and mouse** row records another shortcut, with at least one of Control, Option, Shift or Command. A kept shortcut with the same keys is removed, since it would never release. Like the rest of the sheet, the change applies at the next launch.
 - The launcher passes it to QEMU as `release-key=5+ctrl+opt`, in the same form as a kept shortcut. With the option set, Control–Option–G has no meaning of its own and reaches Omarchy when it isn't the release shortcut. Without it, as with an older launcher, QEMU keeps its own Control–Option–G.
 

@@ -36,7 +36,10 @@ class KeyboardFocusTests(unittest.TestCase):
         capture = method(added, '- (BOOL) isKeyboardCaptured\n')
         deactivate = method(added, '- (void) applicationDidResignActive:')
         harness = (ROOT / 'macos/Tests/cocoa-keyboard-focus-harness.m').read_text()
-        harness = harness.replace('/* CAPTURE */', capture)
+        release = (PATCH.parent / 'qemu-cocoa-release-key.patch').read_text()
+        added = '\n'.join(line[1:] for line in release.splitlines() if line.startswith('+'))
+        self.assertIn('applicationDidBecomeActive:(NSNotification *)notification\n {\n+    keyboard_released = false;\n+    [cocoaView restoreFullGrab];', release)
+        harness = harness.replace('/* CAPTURE */', capture + '\n' + method(added, '- (void) restoreFullGrab\n'))
         harness = harness.replace('/* DEACTIVATE */', deactivate)
         with tempfile.TemporaryDirectory() as directory:
             # Apply the actual callback hunks to its pinned upstream body.
