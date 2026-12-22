@@ -122,7 +122,7 @@ check_installed() { # label
   local label=$1 release unit missing=() module
   check "$label: pacman's file check" pacman -Qkk try-omarchy
   release=$(kernel_release) || { bad "$label: linux-omarchy-headers installed no kernel build directory"; return; }
-  for module in try-omarchy-battery v4l2loopback; do
+  for module in try-omarchy-battery try-omarchy-video-sync v4l2loopback; do
     if dkms status -m "$module" -k "$release" 2>/dev/null | grep -q ': installed'; then
       ok "$label: DKMS built $module for $release"
     else
@@ -197,10 +197,14 @@ if pacman -R --noconfirm try-omarchy >/tmp/remove.log 2>&1; then
   done
   # pacman keeps changed backup files as .pacsave; the package's own are unchanged.
   ((${#left[@]} == 0)) && ok "removal: no packaged file is left" || bad "removal: files left: ${left[*]}"
-  dkms status -m try-omarchy-battery 2>/dev/null | grep -q . &&
-    bad "removal: the DKMS battery module is still registered" || ok "removal: the DKMS battery module is gone"
-  [[ -z $release || ! -e /usr/lib/modules/$release/updates/dkms/try-omarchy-battery.ko.zst ]] ||
-    bad "removal: the battery module file is still installed"
+  for module in try-omarchy-battery try-omarchy-video-sync; do
+    dkms status -m "$module" 2>/dev/null | grep -q . &&
+      bad "removal: $module is still registered" || ok "removal: $module is gone"
+  done
+  for module in try_omarchy_battery try_omarchy_video_sync; do
+    [[ -z $release || ! -e /usr/lib/modules/$release/updates/dkms/$module.ko.zst ]] ||
+      bad "removal: $module is still installed"
+  done
   dangling=$(find /etc/systemd/system /etc/systemd/user -xtype l 2>/dev/null)
   [[ -z $dangling ]] && ok "removal: no unit link points at a removed unit" ||
     bad "removal: unit links left pointing at removed units: $(echo "$dangling" | tr '\n' ' ')"

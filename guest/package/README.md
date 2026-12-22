@@ -274,3 +274,7 @@ mv "$HOME/.local/bin/gamut.next" "$HOME/.local/bin/gamut"
 ```
 
 Sign out and back in. The first selection can take several seconds to populate the cache. Remove the local `video-cache.py` and restart GAMUT to disable the client. The cached file can be deleted while GAMUT is stopped.
+
+## Video frame synchronization
+
+The package builds the `try_omarchy_video_sync` DKMS module for the VM kernel. Run `make -C guest/package/tests/video-sync check` as root in a VM with libdrm development headers and debugfs sw_sync. The check uses two VirtIO-GPU PRIME buffers and controlled completion fences. It checks reader and writer exclusion and verifies that a busy second plane leaves the first plane available.
