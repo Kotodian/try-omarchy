@@ -41,7 +41,7 @@ class CocoaGuestLayoutTests(unittest.TestCase):
     def test_the_launcher_serves_the_port_qemu_reads(self) -> None:
         launcher = LAUNCHER.read_text(encoding="utf-8")
         self.assertIn('-chardev "socket,id=omarchy-display-layout,path=$display_socket,server=on,wait=off"', launcher)
-        self.assertIn("nr=9,chardev=omarchy-display-layout,name=dev.tryomarchy.display", launcher)
+        self.assertIn("bus=omarchy-extra.0,nr=2,chardev=omarchy-display-layout,name=dev.tryomarchy.display", launcher)
         self.assertIn("export TRYOMARCHY_DISPLAY_SOCKET=$display_socket", launcher)
         self.assertIn('getenv("TRYOMARCHY_DISPLAY_SOCKET")', added())
         self.assertIn("/dev/virtio-ports/dev.tryomarchy.display", REPORTER.read_text(encoding="utf-8"))

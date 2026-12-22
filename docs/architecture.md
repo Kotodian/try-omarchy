@@ -148,6 +148,8 @@ ownership. Abnormal QEMU states such as an I/O error are never overridden. This
 preserves in-memory guest state across lid close while leaving safety stops
 untouched.
 
+The Mac splits the console and integration ports across two virtio-serial controllers. Each uses port numbers below eight so the boot environment accepts them. The console stays on the first controller at port zero. Guest services find the other ports by name.
+
 One small host-integration channel sits beside those devices. A virtio-serial
 port (`dev.tryomarchy.clipboard`) carries newline-delimited JSON between a
 Swift bridge on the Mac, which watches the `NSPasteboard` change count, and a

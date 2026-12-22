@@ -878,7 +878,8 @@ qemu_args=(
   -object 'rng-random,id=omarchy-rng,filename=/dev/urandom'
   -device 'virtio-rng-pci,rng=omarchy-rng'
   -device virtio-balloon-pci,free-page-reporting=on
-  -device 'virtio-serial-pci,id=omarchy-serial'
+  -device 'virtio-serial-pci,id=omarchy-serial,max_ports=8'
+  -device 'virtio-serial-pci,id=omarchy-extra,max_ports=8'
   -chardev "file,id=omarchy-hvc0,path=${console_log//,/,,}"
   -device 'virtconsole,bus=omarchy-serial.0,nr=0,chardev=omarchy-hvc0'
   -chardev "socket,id=omarchy-audio-bridge,path=$audio_socket,server=on,wait=off"
@@ -894,9 +895,9 @@ qemu_args=(
   -chardev "socket,id=omarchy-battery-bridge,path=$battery_socket,server=on,wait=off"
   -device 'virtserialport,bus=omarchy-serial.0,nr=7,chardev=omarchy-battery-bridge,name=dev.tryomarchy.battery'
   -chardev "socket,id=omarchy-timezone-bridge,path=$timezone_socket,server=on,wait=off"
-  -device 'virtserialport,bus=omarchy-serial.0,nr=8,chardev=omarchy-timezone-bridge,name=dev.tryomarchy.timezone'
+  -device 'virtserialport,bus=omarchy-extra.0,nr=1,chardev=omarchy-timezone-bridge,name=dev.tryomarchy.timezone'
   -chardev "socket,id=omarchy-display-layout,path=$display_socket,server=on,wait=off"
-  -device 'virtserialport,bus=omarchy-serial.0,nr=9,chardev=omarchy-display-layout,name=dev.tryomarchy.display'
+  -device 'virtserialport,bus=omarchy-extra.0,nr=2,chardev=omarchy-display-layout,name=dev.tryomarchy.display'
 )
 # The guest reports its display layout on dev.tryomarchy.display, and QEMU's
 # Cocoa display reads it to place the pointer (docs/multi-display.md).
@@ -905,7 +906,7 @@ if [[ -n ${TRY_VIDEO_PORT:-} ]]; then
   export TRY_VIDEO_SOCKET="$socket_dir/video.sock"
   qemu_args+=(
     -chardev "socket,id=omarchy-video,path=$TRY_VIDEO_SOCKET,server=on,wait=off"
-    -device 'virtserialport,bus=omarchy-serial.0,nr=12,chardev=omarchy-video,name=dev.tryomarchy.video'
+    -device 'virtserialport,bus=omarchy-extra.0,nr=5,chardev=omarchy-video,name=dev.tryomarchy.video'
   )
 fi
 if bridge_enabled settings; then
@@ -917,7 +918,7 @@ fi
 if bridge_enabled stay-awake; then
   qemu_args+=(
     -chardev "socket,id=omarchy-stay-awake,path=$stay_awake_socket,server=on,wait=off"
-    -device 'virtserialport,bus=omarchy-serial.0,nr=10,chardev=omarchy-stay-awake,name=dev.tryomarchy.awake'
+    -device 'virtserialport,bus=omarchy-extra.0,nr=3,chardev=omarchy-stay-awake,name=dev.tryomarchy.awake'
   )
 fi
 
@@ -943,7 +944,7 @@ fi
 if [[ -n $fido_device ]]; then
   qemu_args+=(
     -chardev "socket,id=omarchy-fido-bridge,path=$fido_socket,server=on,wait=off"
-    -device 'virtserialport,bus=omarchy-serial.0,nr=11,chardev=omarchy-fido-bridge,name=dev.tryomarchy.fido.v2'
+    -device 'virtserialport,bus=omarchy-extra.0,nr=4,chardev=omarchy-fido-bridge,name=dev.tryomarchy.fido.v2'
   )
 fi
 if [[ -n $usb_host_properties ]]; then

@@ -168,14 +168,17 @@ assert_not_contains "$output" "virtualization=on"
 assert_contains "$output" "-add-fd fd=9,set=77,opaque=omarchy-persistent-lock"
 # The app accepts only this QMP path shape (QEMUGPULauncher.qmpSocketPath).
 [[ $output =~ unix:/tmp/omarchy-qemu-gpu\.[A-Za-z0-9]{6}/qmp\.sock, ]] || fail "the QMP socket path is not one the app accepts"
+for controller in omarchy-serial omarchy-extra; do
+  assert_contains "$output" "virtio-serial-pci,id=$controller,max_ports=8"
+done
 for port in 'nr=0,chardev=omarchy-hvc0' 'nr=1,chardev=omarchy-audio-bridge,name=dev.tryomarchy.audio' \
   'nr=2,chardev=omarchy-clipboard-bridge,name=dev.tryomarchy.clipboard' \
   'nr=3,chardev=omarchy-authentication-bridge,name=dev.tryomarchy.authentication' \
   'nr=4,chardev=omarchy-camera-bridge,name=dev.tryomarchy.camera' 'nr=5,chardev=omarchy-guest-status,name=dev.tryomarchy.guest' \
   'nr=6,chardev=omarchy-settings-bridge,name=dev.tryomarchy.settings' 'nr=7,chardev=omarchy-battery-bridge,name=dev.tryomarchy.battery' \
-  'nr=8,chardev=omarchy-timezone-bridge,name=dev.tryomarchy.timezone' \
-  'nr=9,chardev=omarchy-display-layout,name=dev.tryomarchy.display' \
-  'nr=10,chardev=omarchy-stay-awake,name=dev.tryomarchy.awake'; do
+  'bus=omarchy-extra.0,nr=1,chardev=omarchy-timezone-bridge,name=dev.tryomarchy.timezone' \
+  'bus=omarchy-extra.0,nr=2,chardev=omarchy-display-layout,name=dev.tryomarchy.display' \
+  'bus=omarchy-extra.0,nr=3,chardev=omarchy-stay-awake,name=dev.tryomarchy.awake'; do
   assert_contains "$output" "$port"
 done
 [[ -f $state/shell/disk.img && -f $state/shell/efi-vars.fd && -f $state/shell/vm.json && -f $state/shell-factory/$sha.img ]] ||
@@ -328,7 +331,11 @@ chmod 755 "$app/Contents/MacOS/omarchy-video"
 launch_env=(OMARCHY_QEMU_GPU_SHARED_FOLDER="$test_root/Video")
 output=$(launch)
 assert_contains "$output" "tryomarchy.surface=1"
-assert_contains "$output" "nr=12,chardev=omarchy-video,name=dev.tryomarchy.video"
+all_ports=$(OMARCHY_QEMU_GPU_FIDO_DEVICE=0x2a launch)
+assignments=$(grep -oE 'bus=omarchy-(serial|extra)[.]0,nr=[0-9]+' <<<"$all_ports")
+[[ $(sort -u <<<"$assignments" | wc -l) -eq 13 ]] || fail "missing or duplicate serial ports"
+if grep -Ev 'nr=[0-7]$' <<<"$assignments"; then fail "serial port outside boot range"; fi
+assert_contains "$output" "bus=omarchy-extra.0,nr=5,chardev=omarchy-video,name=dev.tryomarchy.video"
 assert_not_contains "$(OMARCHY_QEMU_GPU_VENUS=0 launch)" "name=dev.tryomarchy.video"
 assert_not_contains "$(OMARCHY_QEMU_GPU_VENUS=0 launch)" "tryomarchy.surface=1"
 launch_env=()
@@ -580,9 +587,9 @@ assert_not_contains "$output" "release-key="
 
 launch_env=(OMARCHY_QEMU_GPU_FIDO_DEVICE=0x2a)
 output=$(launch)
-duplicate_ports=$(grep -oE 'bus=omarchy-serial[.]0,nr=[0-9]+' <<<"$output" | sort | uniq -d)
+duplicate_ports=$(grep -oE 'bus=omarchy-(serial|extra)[.]0,nr=[0-9]+' <<<"$output" | sort | uniq -d)
 [[ -z $duplicate_ports ]] || fail "duplicate serial port assignment: $duplicate_ports"
-assert_contains "$output" "nr=11,chardev=omarchy-fido-bridge,name=dev.tryomarchy.fido.v2"
+assert_contains "$output" "bus=omarchy-extra.0,nr=4,chardev=omarchy-fido-bridge,name=dev.tryomarchy.fido.v2"
 assert_contains "$output" "socket,id=omarchy-fido-bridge,path="
 assert_not_contains "$output" "usb-host"
 launch_env=(OMARCHY_QEMU_GPU_FIDO_DEVICE=0x2a OMARCHY_QEMU_GPU_USB_HOST=vendorid=0x1050)
